@@ -1,5 +1,5 @@
-import { LIMITS } from './limits.ts';
-import { strongestRole, workspaceName } from './workspace-policy.ts';
+import { LIMITS } from './limits';
+import { strongestRole, workspaceName } from './workspace-policy';
 
 export type FolderRow = { id: bigint; workspaceId: bigint; parentId: bigint; defaultRole: string };
 export type RoleInputs = { workspace: string; team: string; direct: string };

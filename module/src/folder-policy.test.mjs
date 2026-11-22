@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chainInputs, folderChain, folderName, subtreeDepth, tagList, tagName, wouldCycle } from './folder-policy.ts';
+import { registerHooks } from 'node:module';
+
+// folder-policy.ts imports without an extension, as the module bundler resolves it.
+registerHooks({ resolve(specifier, context, next) {
+  try { return next(specifier, context); } catch (e) { if (specifier.startsWith('.')) return next(`${specifier}.ts`, context); throw e; }
+} });
+const { chainInputs, folderChain, folderName, subtreeDepth, tagList, tagName, wouldCycle } = await import('./folder-policy.ts');
 
 test('tags normalize, dedupe and cap', () => {
   assert.equal(tagName('  #PCI '), 'pci');

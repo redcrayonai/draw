@@ -60,6 +60,7 @@ import { LIMITS } from './limits';
 import { ARCHITECTURE_ICON_RULE, ICON_KIND_RULE, ICON_NODE_KINDS, isIconId } from './node-icons';
 import { isAccountSender, isBrowserSession, isLinkMode, isShareToken } from './link-share';
 import { workspaceTables, workspaceFeatures, humanBoardRole, humanBoardIds, nativeBoardRole, membership, assignBoardWorkspace } from './workspaces';
+import { folderTables, folderFeatures } from './folders';
 import { workspaceServiceAccountTables, workspaceApiKeyExpiry, workspaceServiceAccountFeatures, isWorkspaceMachine, workspaceMachineBoardRole, workspaceMachineBoardIds, registerWorkspaceMachine } from './workspace-service-accounts';
 import { roleRank, strongestRole } from './workspace-policy';
 import { parseTraceSpans } from './trace';
@@ -147,6 +148,7 @@ const libraryItem = table(
 
 const tables = {
   ...workspaceTables,
+  ...folderTables,
   ...workspaceServiceAccountTables,
   workspaceApiKeyExpiry,
   workspacePlugin,
@@ -2062,11 +2064,12 @@ function removeBoard(ctx: any, boardId: bigint): void {
   }
   ctx.db.architectureVersion.boardId.delete(boardId);
   clearBoardContent(ctx, boardId);
-  for (const key of ['boardGrant', 'teamGrant', 'agentGrant', 'linkVisit', 'activityOutbox', 'workspaceBoardGrant', 'workspaceTeamGrant'] as const) {
+  for (const key of ['boardGrant', 'teamGrant', 'agentGrant', 'linkVisit', 'activityOutbox', 'workspaceBoardGrant', 'workspaceTeamGrant', 'boardTag'] as const) {
     for (const row of [...ctx.db[key].boardId.filter(boardId)]) ctx.db[key].id.delete(row.id);
   }
   for (const invite of [...ctx.db.workspaceInvite.boardId.filter(boardId)]) ctx.db.workspaceInvite.token.delete(invite.token);
   ctx.db.boardWorkspace.boardId.delete(boardId);
+  ctx.db.boardFolder.boardId.delete(boardId);
   for (const row of [...ctx.db.markWaiter.boardId.filter(boardId)]) ctx.db.markWaiter.owner.delete(row.owner);
   const session = ctx.db.session.boardId.find(boardId);
   if (session) ctx.db.session.id.delete(session.id);
@@ -6182,6 +6185,11 @@ export const workspaceServiceAccounts = spacetimedb.exportGroup(workspaceService
   reducer,
   isHuman: workspaceHuman,
   assertService,
+}));
+
+export const nativeFolders = spacetimedb.exportGroup(folderFeatures(spacetimedb, {
+  reducer,
+  isHuman: workspaceHuman,
 }));
 
 export const nativeWorkspaces = spacetimedb.exportGroup(workspaceFeatures(spacetimedb, {

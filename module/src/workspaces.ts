@@ -2,6 +2,8 @@ import { table, t, SenderError } from 'spacetimedb/server';
 import { Timestamp } from 'spacetimedb';
 import { boardRole, roleRank, strongestRole, invitationRole, invitationIsLive, workspaceName } from './workspace-policy';
 import { isWorkspaceMachine } from './workspace-service-accounts';
+// folders.ts imports this file too: use `boardFolderInputs` inside function bodies only.
+import { boardFolderInputs } from './folders';
 
 export const workspaceTables = {
   workspaceAccount: table({}, { identity: t.identity().primaryKey(), disabled: t.bool() }),
@@ -35,7 +37,8 @@ export function nativeBoardRole(ctx: any, boardId: bigint, identity = ctx.sender
     }
   }
   const direct = [...ctx.db.workspaceBoardGrant.boardId.filter(boardId)].find((g: any) => g.member.isEqual(identity))?.role ?? '';
-  return boardRole(member?.role ?? '', scope.defaultRole, team, direct);
+  const f = boardFolderInputs(ctx, boardId, scope.workspaceId, identity, member);
+  return boardRole(member?.role ?? '', strongestRole(scope.defaultRole, f.workspace), strongestRole(team, f.team), strongestRole(direct, f.direct));
 }
 
 /** Explicit identity argument: service callers must never lend their authority to the person checked. */
