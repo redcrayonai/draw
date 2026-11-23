@@ -285,3 +285,32 @@ it('offers explicit workspace moves for imported architecture snapshots', () => 
   } });
   expect(screen.getByText('Move to a workspace')).toBeInTheDocument();
 });
+
+describe('BoardCard tags row', () => {
+  const perm = (canEdit: boolean) => ({ boardId: 1n, workspaceId: 4n, role: canEdit ? 'editor' : 'viewer', defaultRole: 'none', canEdit, canManage: false });
+  it('lets an editor add and remove tags through the callback', async () => {
+    const ontags = vi.fn(async () => {});
+    render(BoardCard, { props: { board: myBoard({ access: 'team' }), permission: perm(true), tags: ['q4', 'pci'], suggestions: ['infra'], ontags } });
+    expect(screen.getByText('Tags')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove tag pci' }));
+    expect(ontags).toHaveBeenLastCalledWith(['q4']);
+    await fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    await fireEvent.input(screen.getByLabelText('Tag name'), { target: { value: 'infra' } });
+    await fireEvent.submit(screen.getByRole('form', { name: 'Add tag' }));
+    expect(ontags).toHaveBeenLastCalledWith(['q4', 'pci', 'infra']);
+  });
+  it('shows plain pills only without edit permission', () => {
+    render(BoardCard, { props: { board: myBoard({ access: 'team' }), permission: perm(false), tags: ['q4'], ontags: vi.fn() } });
+    expect(screen.getByText('q4')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add tag' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove tag q4' })).toBeNull();
+  });
+  it('shows the refusal when saving fails', async () => {
+    const ontags = vi.fn().mockRejectedValue(new Error('tag rule: tags are at most 40 characters.'));
+    render(BoardCard, { props: { board: myBoard({ access: 'team' }), permission: perm(true), tags: [], ontags } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    await fireEvent.input(screen.getByLabelText('Tag name'), { target: { value: 'x' } });
+    await fireEvent.submit(screen.getByRole('form', { name: 'Add tag' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('tag rule: tags are at most 40 characters.');
+  });
+});

@@ -42,6 +42,7 @@ import type { AgentGrantRow, AgentLinkRow, MyBoard } from '$lib/boards';
 import type { ActivityResult } from '$lib/activity';
 import { DEMO, activityEvent, agentGrantRow, agentLink, myBoard, slugOf } from '$lib/test-rows';
 import { Timestamp, type Identity } from 'spacetimedb';
+import { boardTags, resetFolders } from '$lib/folders';
 
 const boards = stdb.myBoards as unknown as Writable<MyBoard[]>;
 const state = stdb.stdbState as unknown as Writable<StdbState>;
@@ -99,10 +100,40 @@ beforeEach(() => {
   session.set({ status: 'signed-out' });
   vi.mocked(stdb.getConn).mockReset();
   feed.set({ events: [] });
+  resetFolders();
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('dashboard page', () => {
+  const tagged = () => {
+    boards.set([myBoard({ boardId: 1n, name: 'alpha' }), myBoard({ boardId: 2n, name: 'beta' }), myBoard({ boardId: 3n, name: 'gamma', access: 'agent' })]);
+    boardTags.set(new Map([[1n, ['pci', 'q4']], [2n, ['q4']], [3n, ['pci']]]));
+  };
+  const tile = (name: string) => screen.queryByRole('button', { name: `Details for ${name}` });
+
+  it('filters the gallery by a tag pill, combines it with the facet, and clears on a second press', async () => {
+    tagged();
+    const { container } = render(Page);
+    expect(container.querySelectorAll('.facets .divider')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: /^pci\s*2$/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^q4\s*2$/ })).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: /^q4/ }));
+    expect(screen.getByRole('button', { name: /^q4/ })).toHaveAttribute('aria-pressed', 'true');
+    expect([tile('alpha'), tile('beta'), tile('gamma')].map(Boolean)).toEqual([true, true, false]);
+    await fireEvent.click(screen.getByRole('button', { name: /^Agents/ }));
+    expect([tile('alpha'), tile('beta'), tile('gamma')].map(Boolean)).toEqual([false, false, false]);
+    await fireEvent.click(screen.getByRole('button', { name: /^q4/ }));
+    expect([tile('alpha'), tile('beta'), tile('gamma')].map(Boolean)).toEqual([false, false, true]);
+    await fireEvent.click(screen.getByRole('button', { name: /^All/ }));
+    expect([tile('alpha'), tile('beta'), tile('gamma')].map(Boolean)).toEqual([true, true, true]);
+  });
+
+  it('renders no divider or tag pills when no tags are in view', () => {
+    const { container } = render(Page);
+    expect(container.querySelector('.facets .divider')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^pci/ })).toBeNull();
+  });
+
   it('keeps unfinished repository import actions out of the demo', () => {
     render(Page);
     expect(screen.queryByRole('button', { name: /import repository/ })).toBeNull();
