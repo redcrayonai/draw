@@ -2,8 +2,8 @@ import { table, t, SenderError } from 'spacetimedb/server';
 import { Timestamp } from 'spacetimedb';
 import { boardRole, roleRank, strongestRole, invitationRole, invitationIsLive, workspaceName } from './workspace-policy';
 import { isWorkspaceMachine } from './workspace-service-accounts';
-// folders.ts imports this file too: use `boardFolderInputs` inside function bodies only.
-import { boardFolderInputs } from './folders';
+// folders.ts imports this file too: use these inside function bodies only.
+import { boardFolderInputs, dropBoardPlacement, dropMemberFolderGrants, dropTeamFolderGrants } from './folders';
 
 export const workspaceTables = {
   workspaceAccount: table({}, { identity: t.identity().primaryKey(), disabled: t.bool() }),
@@ -18,6 +18,13 @@ export const workspaceTables = {
   workspaceInvite: table({}, { token: t.string().primaryKey(), workspaceId: t.u64().index('btree'), boardId: t.u64().index('btree'), role: t.string(), expiresAt: t.timestamp(), invitedBy: t.identity().index('btree') }),
   legacyWorkspace: table({}, { orgId: t.string().primaryKey(), workspaceId: t.u64().unique() }),
 };
+
+/** Refuses anything but a signed-in person; `rule` prefixes the refusal. */
+export function requireHuman(ctx: any, isHuman: (ctx: any) => boolean, rule: string): void {
+  if (!isHuman(ctx)) throw new SenderError(`${rule}: sign in with a human account`);
+  // Existing sockets survive module upgrades without rerunning onConnect.
+  if (!ctx.db.workspaceAccount.identity.find(ctx.sender)) ctx.db.workspaceAccount.insert({ identity: ctx.sender, disabled: false });
+}
 
 export function membership(ctx: any, workspaceId: bigint, identity = ctx.sender): any {
   return [...ctx.db.workspaceMember.member.filter(identity)].find((m: any) => m.workspaceId === workspaceId);
@@ -86,8 +93,11 @@ export function humanBoardIds(ctx: any, identity = ctx.sender, only?: ReadonlySe
 
 export function assignBoardWorkspace(ctx: any, boardId: bigint, workspaceId: bigint, creator: any, defaultRole = 'none'): void {
   const scope = { boardId, workspaceId, defaultRole };
-  if (ctx.db.boardWorkspace.boardId.find(boardId)) ctx.db.boardWorkspace.boardId.update(scope);
+  const previous = ctx.db.boardWorkspace.boardId.find(boardId);
+  if (previous) ctx.db.boardWorkspace.boardId.update(scope);
   else ctx.db.boardWorkspace.insert(scope);
+  // Folders and tags belong to a workspace; a new board has none to drop.
+  if (previous && previous.workspaceId !== workspaceId) dropBoardPlacement(ctx, boardId);
   for (const g of [...ctx.db.boardGrant.boardId.filter(boardId)]) ctx.db.boardGrant.id.delete(g.id);
   for (const g of [...ctx.db.teamGrant.boardId.filter(boardId)]) ctx.db.teamGrant.id.delete(g.id);
   for (const g of [...ctx.db.workspaceBoardGrant.boardId.filter(boardId)]) ctx.db.workspaceBoardGrant.id.delete(g.id);
@@ -117,15 +127,13 @@ export function removeWorkspaceMember(ctx: any, workspaceId: bigint, identity: a
     for (const g of [...ctx.db.agentGrant.boardId.filter(id)]) if (g.grantedBy.isEqual(identity)) ctx.db.agentGrant.id.delete(g.id);
   }
   for (const invite of [...ctx.db.workspaceInvite.invitedBy.filter(identity)]) if (invite.workspaceId === workspaceId) ctx.db.workspaceInvite.token.delete(invite.token);
+  // Even when board grants stay (a guest): a folder grant reaches every board filed there later.
+  dropMemberFolderGrants(ctx, workspaceId, identity);
 }
 
 export function workspaceFeatures(db: any, hooks: any): any {
   const reducer = hooks.reducer;
-  const human = (ctx: any) => {
-    if (!hooks.isHuman(ctx)) throw new SenderError('workspace rule: sign in with a human account');
-    // Existing sockets survive module upgrades without rerunning onConnect.
-    if (!ctx.db.workspaceAccount.identity.find(ctx.sender)) ctx.db.workspaceAccount.insert({ identity: ctx.sender, disabled: false });
-  };
+  const human = (ctx: any) => requireHuman(ctx, hooks.isHuman, 'workspace rule');
   const workspace = (ctx: any, id: bigint) => { const w = ctx.db.workspace.id.find(id); if (!w || !membership(ctx, id)) throw new SenderError('workspace rule: workspace is unavailable'); return w; };
   const admin = (ctx: any, id: bigint) => { human(ctx); const w = workspace(ctx, id); if (!['owner', 'admin'].includes(membership(ctx, id)?.role)) throw new SenderError('workspace rule: only a workspace administrator can manage members and teams'); return w; };
   const manage = (ctx: any, boardId: bigint) => { human(ctx); if (humanBoardRole(ctx, boardId) !== 'manager') throw new SenderError('workspace rule: only a board manager can change access'); const s = ctx.db.boardWorkspace.boardId.find(boardId); if (!s) throw new SenderError('workspace rule: move this board into a workspace first'); return s; };
@@ -179,6 +187,7 @@ export function workspaceFeatures(db: any, hooks: any): any {
       const team = ctx.db.workspaceTeam.id.find(args.teamId); if (!team) throw new SenderError('workspace rule: team is unavailable'); admin(ctx, team.workspaceId);
       for (const row of [...ctx.db.workspaceTeamMember.teamId.filter(team.id)]) ctx.db.workspaceTeamMember.id.delete(row.id);
       for (const row of [...ctx.db.workspaceTeamGrant.teamId.filter(team.id)]) ctx.db.workspaceTeamGrant.id.delete(row.id);
+      dropTeamFolderGrants(ctx, team.id);
       ctx.db.workspaceTeam.id.delete(team.id);
     }),
     setWorkspaceTeamMember: reducer({ teamId: t.u64(), member: t.identity(), enabled: t.bool() }, (ctx: any, args: any) => {
