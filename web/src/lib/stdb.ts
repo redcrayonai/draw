@@ -13,6 +13,7 @@ import { DbConnection } from '../module_bindings';
 import type { AgentGrantRow, AgentLinkRow, BoardSlugRow, MyBoard, MyCodeConsentRow } from '../module_bindings/types';
 import { config } from './config';
 import { attachWorkspaces, resetWorkspaces } from './workspaces';
+import { attachFolders, resetFolders } from './folders';
 import { attachPlugins, resetPlugins } from './plugins';
 import { attachPluginParts, resetPluginParts } from './plugin-mounts';
 import { toEvent, type ActivityResult } from './activity';
@@ -164,6 +165,7 @@ export function disconnect(): void {
   conn = null;
   c?.disconnect(); // its callbacks are now stale
   resetWorkspaces();
+  resetFolders();
   resetPlugins();
   resetPluginParts();
   boards.set([]);
@@ -258,6 +260,7 @@ async function open(g: number, tokens: TokenSource): Promise<void> {
         table.onUpdate(sync);
       }
       attachWorkspaces(c, stale);
+      attachFolders(c, stale);
       attachPlugins(c, stale);
       attachPluginParts(c, stale);
       // The feed has a subscription of its own: a server without my_activity

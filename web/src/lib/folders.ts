@@ -1,0 +1,106 @@
+import { writable } from 'svelte/store';
+import type { MyFolder, MyBoardFolder, FolderGrant, FolderTeamGrant, BoardTag, FolderTag, MyBoard } from '../module_bindings/types';
+export type { MyFolder, FolderGrant, FolderTeamGrant };
+
+export const myFolders = writable<MyFolder[]>([]);
+export const boardFolders = writable<Map<bigint, bigint>>(new Map());
+export const folderGrants = writable<FolderGrant[]>([]);
+export const folderTeamGrants = writable<FolderTeamGrant[]>([]);
+export const boardTags = writable<Map<bigint, string[]>>(new Map());
+export const folderTags = writable<Map<bigint, string[]>>(new Map());
+
+export function resetFolders(): void {
+  myFolders.set([]);
+  boardFolders.set(new Map());
+  folderGrants.set([]);
+  folderTeamGrants.set([]);
+  boardTags.set(new Map());
+  folderTags.set(new Map());
+}
+
+const tagMap = (rows: (BoardTag | FolderTag)[], key: (row: BoardTag | FolderTag) => bigint) => {
+  const out = new Map<bigint, string[]>();
+  for (const row of rows) out.set(key(row), [...(out.get(key(row)) ?? []), row.tag]);
+  return out;
+};
+
+/** Own subscription: a server without the folder views still lists boards. */
+export function attachFolders(c: import('../module_bindings').DbConnection, stale: () => boolean): void {
+  if (!('myFolders' in c.db)) return;
+  const rebuild = () => {
+    if (stale()) return;
+    myFolders.set([...c.db.myFolders.iter()]);
+    boardFolders.set(new Map([...c.db.myBoardFolders.iter()].map((r: MyBoardFolder) => [r.boardId, r.folderId])));
+    folderGrants.set([...c.db.myFolderGrants.iter()]);
+    folderTeamGrants.set([...c.db.myFolderTeamGrants.iter()]);
+    boardTags.set(tagMap([...c.db.myBoardTags.iter()], r => (r as BoardTag).boardId));
+    folderTags.set(tagMap([...c.db.myFolderTags.iter()], r => (r as FolderTag).folderId));
+  };
+  let queued = false;
+  const sync = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => { queued = false; rebuild(); });
+  };
+  const views = [c.db.myFolders, c.db.myBoardFolders, c.db.myFolderGrants, c.db.myFolderTeamGrants, c.db.myBoardTags, c.db.myFolderTags];
+  for (const table of views) {
+    table.onInsert(sync);
+    table.onUpdate(sync);
+    table.onDelete(sync);
+  }
+  c.subscriptionBuilder()
+    .onApplied(() => rebuild())
+    .onError(() => { if (!stale()) resetFolders(); })
+    .subscribe(['my_folders', 'my_board_folders', 'my_folder_grants', 'my_folder_team_grants', 'my_board_tags', 'my_folder_tags'].map(t => `SELECT * FROM ${t}`));
+}
+
+export type FolderNode = { folder: MyFolder; depth: number; children: FolderNode[] };
+
+export function folderTree(folders: MyFolder[], workspaceId: bigint): FolderNode[] {
+  const inWorkspace = folders.filter(f => f.workspaceId === workspaceId);
+  const ids = new Set(inWorkspace.map(f => f.id));
+  const build = (parentId: bigint | null, depth: number): FolderNode[] =>
+    inWorkspace
+      .filter(f => (parentId === null ? !ids.has(f.parentId) : f.parentId === parentId))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(folder => ({ folder, depth, children: build(folder.id, depth + 1) }));
+  return build(null, 0);
+}
+
+/** Root first; stops at a parent the person cannot see. */
+export function folderPath(folders: MyFolder[], folderId: bigint): MyFolder[] {
+  const byId = new Map(folders.map(f => [f.id, f]));
+  const path: MyFolder[] = [];
+  for (let f = byId.get(folderId); f && !path.includes(f); f = byId.get(f.parentId)) path.unshift(f);
+  return path;
+}
+
+export function boardsIn(boards: MyBoard[], placement: Map<bigint, bigint>, workspaceOf: (boardId: bigint) => bigint, workspaceId: bigint, folderId: bigint): MyBoard[] {
+  return boards.filter(b => workspaceOf(b.boardId) === workspaceId && (placement.get(b.boardId) ?? 0n) === folderId);
+}
+
+const HUES = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
+export function tagHue(tag: string): string {
+  let h = 0;
+  for (const ch of tag) h = (h * 31 + ch.codePointAt(0)!) >>> 0;
+  return HUES[h % HUES.length];
+}
+
+export function tagCounts(boards: MyBoard[], tags: Map<bigint, string[]>): { tag: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const b of boards) for (const tag of new Set(tags.get(b.boardId) ?? [])) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+}
+
+export function audienceChange(from: bigint, to: bigint, folders: MyFolder[], grants: FolderGrant[], teamGrants: FolderTeamGrant[]): { gains: string[]; loses: string[] } {
+  const reach = (folderId: bigint) => {
+    const chain = new Set(folderPath(folders, folderId).map(f => f.id));
+    const keys = new Set<string>();
+    if (folderPath(folders, folderId).some(f => f.defaultRole !== 'none')) keys.add('everyone');
+    for (const g of grants) if (chain.has(g.folderId)) keys.add(`member:${g.member.toHexString()}`);
+    for (const g of teamGrants) if (chain.has(g.folderId)) keys.add(`team:${g.teamId}`);
+    return keys;
+  };
+  const a = reach(from), b = reach(to);
+  return { gains: [...b].filter(k => !a.has(k)).sort(), loses: [...a].filter(k => !b.has(k)).sort() };
+}
