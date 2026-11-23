@@ -24,6 +24,8 @@
   import { filterFeed } from '$lib/activity';
   import BoardCard from '$lib/components/BoardCard.svelte';
   import BoardTile from '$lib/components/BoardTile.svelte';
+  import { boardTags, folderTags, tagCounts } from '$lib/folders';
+  import TagPill from '$lib/components/TagPill.svelte';
   import TagChip from '$lib/components/TagChip.svelte';
   import SearchBar from '$lib/components/SearchBar.svelte';
   import Segmented from '$lib/components/Segmented.svelte';
@@ -44,7 +46,10 @@
 
   const scopedBoards = $derived(chosen ? $myBoards.filter(board => ($boardPermissions.get(board.boardId)?.workspaceId ?? 0n).toString() === chosen) : $myBoards);
   const facets = $derived(accessFacets(scopedBoards, []));
-  const shown = $derived(sortBoards(filterBoards(scopedBoards, query, facet), sort));
+  let tagFilter = $state('');
+  const tagList = $derived(tagCounts(scopedBoards, $boardTags));
+  const shown = $derived(sortBoards(filterBoards(scopedBoards, query, facet), sort).filter(b => !tagFilter || ($boardTags.get(b.boardId) ?? []).includes(tagFilter)));
+  const suggestions = $derived([...new Set([...$boardTags.values(), ...$folderTags.values()].flat())].sort());
   const versionByBoard = $derived(new Map($architectureVersions.map((v) => [v.boardId, v])));
   const workspace = $derived($myWorkspaces.find(workspace => workspace.id.toString() === chosen));
   const scope = $derived(chosen === '0' ? 'outside every workspace' : workspace ? `in ${workspace.name}` : '');
@@ -186,6 +191,12 @@
         {#each facets as f (f.key)}
           <TagChip label={f.label} count={f.count} active={facet === f.key} onclick={() => (facet = f.key)} />
         {/each}
+        {#if tagList.length}
+          <span class="divider" aria-hidden="true"></span>
+          {#each tagList as t (t.tag)}
+            <TagPill tag={t.tag} count={t.count} active={tagFilter === t.tag} onclick={() => (tagFilter = tagFilter === t.tag ? '' : t.tag)} />
+          {/each}
+        {/if}
       </div>
       {#if sessions.length}
         <section class="sessions" aria-labelledby="sessions-label">
@@ -210,6 +221,7 @@
             version={versionByBoard.get(b.boardId)}
             selected={b.boardId === selected}
             highlight={lit && b.boardId === newId}
+            tags={$boardTags.get(b.boardId)}
             onselect={() => (selected = selected === b.boardId ? null : b.boardId)}
           />
         {:else}
@@ -222,7 +234,7 @@
               <Button variant="ghost" onclick={() => (query = '')}>clear search</Button>
             {:else}
               <p>No boards match this filter.</p>
-              <Button variant="ghost" onclick={() => (facet = 'all')}>show all</Button>
+              <Button variant="ghost" onclick={() => { facet = 'all'; tagFilter = ''; }}>show all</Button>
             {/if}
           </div>
         {/each}
@@ -251,6 +263,9 @@
             {agents}
             granted={grantedAgents($myAgentGrants, b.boardId)}
             onagent={(agent, on) => shareWithAgent(b.boardId, agent, on)}
+            tags={$boardTags.get(b.boardId) ?? []}
+            suggestions={suggestions.filter(s => !($boardTags.get(b.boardId) ?? []).includes(s))}
+            ontags={(tags) => callReducer((c) => c.reducers.setBoardTags({ boardId: b.boardId, tags }))}
           />
         {/key}
       {:else}
@@ -272,6 +287,7 @@
   .count { font: 400 13px/1.2 var(--rc-sans); color: var(--rc-muted); }
   .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
   .facets { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
+  .divider { width: 1px; height: 18px; background: var(--rc-divider); margin: 0 4px; }
   .sessions { margin-bottom: 16px; }
   .sessions h2 { font: 600 13px/1 var(--rc-sans); color: var(--rc-ink); margin: 0 0 8px; }
   .sessions ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; list-style: none; margin: 0; padding: 0; }

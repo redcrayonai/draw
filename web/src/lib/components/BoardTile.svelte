@@ -2,13 +2,15 @@
   import { authenticatedHref } from '$lib/session';
   import type { ArchitectureVersion } from '$lib/history';
   import { ago, canvasHref, cardState, isEpoch, plural, type MyBoard } from '$lib/boards';
-  let { board, slug = '', version, selected = false, highlight = false, onselect }: {
+  import TagPill from './TagPill.svelte';
+  let { board, slug = '', version, selected = false, highlight = false, tags = [], onselect }: {
     board: MyBoard;
     /** the board's #b= link id; no link until it arrives */
     slug?: string;
     version?: ArchitectureVersion;
     selected?: boolean;
     highlight?: boolean;
+    tags?: string[];
     onselect: () => void;
   } = $props();
   const kind = $derived(cardState(board));
@@ -34,6 +36,7 @@
     <a class="name" {href}>{board.name}</a>
     {#if !isEpoch(board.updatedAt)}<span class="when num">{ago(board.updatedAt.toDate())}</span>{/if}
     <span class="stats num">{kind === 'session' && board.sessionCheckpoint ? `checkpoint ${board.sessionCheckpoint} · ` : ''}{!board.statsReady ? 'counts pending' : empty ? 'empty board' : `${plural(board.shownNodes, 'node')} · ${plural(board.shownEdges, 'edge')}`}</span>
+    {#if tags.length}<div class="tags">{#each tags as tag (tag)}<TagPill {tag} />{/each}</div>{/if}
   </div>
 </article>
 
@@ -54,5 +57,6 @@
   .name { font: 600 13px/1.3 var(--rc-sans); color: var(--rc-ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name:hover { text-decoration: underline; }
   .when { font: 400 12px/1.3 var(--rc-sans); color: var(--rc-faint); }
+  .tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .stats { grid-column: 1 / -1; font: 400 12px/1.3 var(--rc-sans); color: var(--rc-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

@@ -6,9 +6,10 @@
   import type { Workspace, BoardPermission } from '$lib/workspaces';
   import BoardWorkspaceAccess from './BoardWorkspaceAccess.svelte';
   import { WEB_PARTS } from '$lib/plugin-mounts';
+  import TagEditor from './TagEditor.svelte';
   import Badge from './Badge.svelte';
   import Button from './Button.svelte';
-  let { board, permission, workspaces = [], slug = '', teams = [], onclose, onshare, onlink, onrename, ondelete, version, disabled = false, agents = [], granted = [], onagent }: {
+  let { board, permission, workspaces = [], slug = '', teams = [], onclose, onshare, onlink, onrename, ondelete, version, disabled = false, agents = [], granted = [], onagent, tags = [], suggestions = [], ontags }: {
     board: MyBoard;
     permission?: BoardPermission;
     workspaces?: Workspace[];
@@ -31,6 +32,11 @@
     granted?: string[];
     /** owner cards only; rejects with the reducer's sentence */
     onagent?: (agent: string, grant: boolean) => Promise<void>;
+    tags?: string[];
+    /** tags this person already sees elsewhere */
+    suggestions?: string[];
+    /** rejects with the reducer's sentence */
+    ontags?: (tags: string[]) => Promise<void>;
   } = $props();
   const manager = $derived(permission?.canManage ?? board.access === 'owner');
   const native = $derived(permission?.workspaceId !== undefined && permission.workspaceId !== 0n);
@@ -138,6 +144,10 @@
     {#if kind === 'session'}<dt>Session</dt><dd>{board.sessionCheckpoint ? `checkpoint ${board.sessionCheckpoint}` : 'no checkpoint yet'}{isEpoch(board.sessionUpdatedAt) ? '' : ` · ${ago(board.sessionUpdatedAt.toDate())}`}</dd>{/if}
     {#if version && !intent}<dt>Version</dt><dd>{version.ref} · {version.sha.slice(0, 7)}</dd>{/if}
   </dl>
+
+  {#if ontags && (tags.length > 0 || permission?.canEdit)}
+    <div class="tags"><span class="label">Tags</span><TagEditor {tags} {suggestions} disabled={disabled || !permission?.canEdit} onchange={ontags} /></div>
+  {/if}
 
   {#if manager && !version && (onrename || ondelete)}
     <div class="manage">
@@ -253,6 +263,8 @@
     font: 400 13px/1.4 var(--rc-sans); }
   .facts dt { color: var(--rc-muted); }
   .facts dd { margin: 0; color: var(--rc-ink); overflow-wrap: anywhere; }
+  .tags { display: flex; gap: 12px; align-items: baseline; font: 400 13px/1.4 var(--rc-sans); }
+  .tags .label { flex: none; width: 76px; color: var(--rc-muted); }
   .prose { font: 400 12px/1.5 var(--rc-sans); color: var(--rc-muted); margin: 12px 0 0; }
   .prose.faint { color: var(--rc-faint); }
   .manage, .share { padding-top: 12px; border-top: 1px solid var(--rc-divider); }
