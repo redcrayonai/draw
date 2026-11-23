@@ -78,8 +78,8 @@ export function dropTeamFolderGrants(ctx: any, teamId: bigint): void {
   for (const g of [...ctx.db.folderTeamGrant.teamId.filter(teamId)]) ctx.db.folderTeamGrant.id.delete(g.id);
 }
 
-/** folderRole for every folder of the sender's workspaces in one pass, plus the folders above a board they manage (role ''). */
-function myFolders(ctx: any): Map<bigint, { folder: any; role: string }> {
+/** folderRole for every folder of the sender's workspaces in one pass; with `managed`, plus the folders above a board they manage (role ''). */
+function myFolders(ctx: any, managed = true): Map<bigint, { folder: any; role: string }> {
   const out = new Map<bigint, { folder: any; role: string }>();
   if (!isPerson(ctx, ctx.sender)) return out;
   const direct = new Map<bigint, string>();
@@ -97,7 +97,9 @@ function myFolders(ctx: any): Map<bigint, { folder: any; role: string }> {
       const role = boardRole(m.role, inputs.workspace, inputs.team, inputs.direct);
       if (role) out.set(folder.id, { folder, role });
     }
-    for (const scope of ctx.db.boardWorkspace.workspaceId.filter(m.workspaceId)) {
+    // A branch's creator manages it with only editor on the base, so only a board filed in its own right counts.
+    if (managed) for (const scope of ctx.db.boardWorkspace.workspaceId.filter(m.workspaceId)) {
+      if (isBranch(ctx.db.architectureVersion.boardId.find(scope.boardId))) continue;
       const chain = folderChain(find, folderOfBoard(ctx, scope.boardId), m.workspaceId);
       if (chain.some(f => !out.has(f.id)) && humanBoardRole(ctx, scope.boardId) === 'manager') for (const f of chain) if (!out.has(f.id)) out.set(f.id, { folder: f, role: '' });
     }
@@ -238,13 +240,13 @@ export function folderFeatures(db: any, hooks: any): any {
     myFolders: db.view({ name: 'my_folders', public: true }, t.array(MyFolder), (ctx: any) => [...myFolders(ctx).values()].map(({ folder: f, role }) => ({ id: f.id, workspaceId: f.workspaceId, parentId: f.parentId, name: f.name, defaultRole: f.defaultRole, role }))),
     myFolderGrants: db.view({ name: 'my_folder_grants', public: true }, t.array(folderTables.folderGrant.rowType), grantsOf('folderGrant')),
     myFolderTeamGrants: db.view({ name: 'my_folder_team_grants', public: true }, t.array(folderTables.folderTeamGrant.rowType), grantsOf('folderTeamGrant')),
-    myFolderTags: db.view({ name: 'my_folder_tags', public: true }, t.array(folderTables.folderTag.rowType), (ctx: any) => [...myFolders(ctx)].filter(([, f]) => f.role).flatMap(([id]) => [...ctx.db.folderTag.folderId.filter(id)])),
+    myFolderTags: db.view({ name: 'my_folder_tags', public: true }, t.array(folderTables.folderTag.rowType), (ctx: any) => [...myFolders(ctx, false)].flatMap(([id]) => [...ctx.db.folderTag.folderId.filter(id)])),
     myBoardFolders: db.view({ name: 'my_board_folders', public: true }, t.array(MyBoardFolder), (ctx: any) => {
       const mine = myFolders(ctx);
       if (mine.size === 0) return [];
       return [...hooks.readableBoardIds(ctx) as Set<bigint>].flatMap(boardId => { const folderId = folderOfBoard(ctx, boardId); return mine.has(folderId) ? [{ boardId, folderId }] : []; });
     }),
-    // Link visitors, agents and public-board readers read the board but not its tags.
+    // Tags are for members of the board's workspace: link visitors, agents and outside readers of a public board get none.
     myBoardTags: db.view({ name: 'my_board_tags', public: true }, t.array(folderTables.boardTag.rowType), (ctx: any) => {
       const workspaces = new Set(isPerson(ctx, ctx.sender) ? [...ctx.db.workspaceMember.member.filter(ctx.sender)].map((m: any) => m.workspaceId) : []);
       if (workspaces.size === 0) return [];

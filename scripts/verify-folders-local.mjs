@@ -698,3 +698,28 @@ test('my_board_folders gives a branch its base board\'s folder', async () => {
   assert.ok(await permission(n, B), 'n reads the board through a board grant');
   assert.equal(await folderOf(n, B), undefined, 'a folder outside my_folders stays unnamed');
 });
+
+test('a branch does not reveal the folders above its base', async () => {
+  const owner = person(), e = person(), mgr = person();
+  const W = await workspace(owner, 'branch-reveal');
+  await member(owner, W, e);
+  await member(owner, W, mgr);
+  const P = await folder(owner, W), F = await folder(owner, W, { parentId: P });
+  const B = await board(owner, W, 'branch-reveal-base');
+  await ok(owner, 'move_board_to_folder', [B, F]);
+  await ok(owner, 'set_folder_team', [F, await team(owner, W), 'viewer']);
+  await ok(owner, 'set_folder_tags', [F, ['secret']]);
+  await ok(owner, 'set_workspace_board_member', [B, id(e), 'editor']);
+  await ok(owner, 'set_workspace_board_member', [B, id(mgr), 'manager']);
+  await ok(e, 'create_architecture_proposal', [B, named('reveal-branch'), token()]);
+  const BR = (await rows(e, 'my_boards')).find(row => row.name === named('reveal-branch')).boardId;
+  assert.equal((await permission(e, BR))?.role, 'manager', 'the editor manages the branch they made');
+  const chain = [P, F];
+  assert.deepEqual(await myFolders(e, W), {});
+  assert.equal((await rows(e, 'my_folder_grants')).some(g => chain.includes(g.folderId)), false);
+  assert.equal((await rows(e, 'my_folder_team_grants')).some(g => chain.includes(g.folderId)), false);
+  assert.equal((await rows(e, 'my_folder_tags')).some(g => chain.includes(g.folderId)), false);
+  assert.deepEqual([await folderOf(e, B), await folderOf(e, BR)], [undefined, undefined]);
+  assert.deepEqual(await myFolders(mgr, W), { [P]: '', [F]: '' }, 'the base board\'s manager still sees the chain');
+  assert.deepEqual([await folderOf(mgr, B), await folderOf(mgr, BR)], [F, F]);
+});
