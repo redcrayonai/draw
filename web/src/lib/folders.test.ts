@@ -21,14 +21,22 @@ describe('folders', () => {
   it('lists a board with no visible folder at the top level', () => {
     const boards = [myBoard({ boardId: 1n }), myBoard({ boardId: 2n }), myBoard({ boardId: 3n })];
     const placement = new Map([[2n, 7n]]);
-    expect(boardsIn(boards, placement, () => 1n, 1n, 0n).map(b => b.boardId)).toEqual([1n, 3n]);
-    expect(boardsIn(boards, placement, () => 1n, 1n, 7n).map(b => b.boardId)).toEqual([2n]);
-    expect(boardsIn(boards, placement, () => 2n, 1n, 0n)).toEqual([]);
+    expect(boardsIn(boards, placement, new Set([7n]), () => 1n, 1n, 0n).map(b => b.boardId)).toEqual([1n, 3n]);
+    expect(boardsIn(boards, placement, new Set([7n]), () => 1n, 1n, 7n).map(b => b.boardId)).toEqual([2n]);
+    expect(boardsIn(boards, placement, new Set([7n]), () => 2n, 1n, 0n)).toEqual([]);
+  });
+  it('keeps a board whose placement folder is not visible at the top level', () => {
+    const boards = [myBoard({ boardId: 1n })];
+    const placement = new Map([[1n, 9n]]);
+    const visible = new Set([1n, 2n]);
+    expect(boardsIn(boards, placement, visible, () => 1n, 1n, 0n).map(b => b.boardId)).toEqual([1n]);
+    for (const id of [1n, 2n, 9n]) expect(boardsIn(boards, placement, visible, () => 1n, 1n, id)).toEqual([]);
   });
   it('gives one tag the same hue every time and only palette hues', () => {
     const palette = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
     expect(tagHue('payments')).toBe(tagHue('payments'));
     for (const t of ['a', 'payments', 'infra', 'ü', '']) expect(palette).toContain(tagHue(t));
+    expect(new Set(Array.from({ length: 20 }, (_, i) => tagHue(`tag-${i}`))).size).toBeGreaterThanOrEqual(3);
   });
   it('counts tags over the boards given', () => {
     const boards = [myBoard({ boardId: 1n }), myBoard({ boardId: 2n })];

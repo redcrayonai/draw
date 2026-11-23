@@ -75,8 +75,14 @@ export function folderPath(folders: MyFolder[], folderId: bigint): MyFolder[] {
   return path;
 }
 
-export function boardsIn(boards: MyBoard[], placement: Map<bigint, bigint>, workspaceOf: (boardId: bigint) => bigint, workspaceId: bigint, folderId: bigint): MyBoard[] {
-  return boards.filter(b => workspaceOf(b.boardId) === workspaceId && (placement.get(b.boardId) ?? 0n) === folderId);
+/** A placement in a folder not (yet) visible counts as top level, so a board is never lost. */
+const placedIn = (placement: Map<bigint, bigint>, visible: ReadonlySet<bigint>, boardId: bigint) => {
+  const id = placement.get(boardId) ?? 0n;
+  return visible.has(id) ? id : 0n;
+};
+
+export function boardsIn(boards: MyBoard[], placement: Map<bigint, bigint>, visible: ReadonlySet<bigint>, workspaceOf: (boardId: bigint) => bigint, workspaceId: bigint, folderId: bigint): MyBoard[] {
+  return boards.filter(b => workspaceOf(b.boardId) === workspaceId && placedIn(placement, visible, b.boardId) === folderId);
 }
 
 const HUES = ['red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink'];
