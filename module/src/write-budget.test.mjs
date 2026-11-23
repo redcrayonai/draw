@@ -38,6 +38,7 @@ const EXEMPT = {
 
 const src = readFileSync(new URL('./index.ts', import.meta.url), 'utf8');
 const workspaceSrc = readFileSync(new URL('./workspaces.ts', import.meta.url), 'utf8');
+const folderSrc = readFileSync(new URL('./folders.ts', import.meta.url), 'utf8');
 const serviceAccountSrc = readFileSync(new URL('./workspace-service-accounts.ts', import.meta.url), 'utf8');
 const pluginSrc = readFileSync(new URL('./plugins.ts', import.meta.url), 'utf8');
 function pluginSources(folder) {
@@ -55,7 +56,7 @@ const pluginModules = readdirSync(new URL('../../plugins/', import.meta.url), { 
 const versionSrc = pluginModules.find(({ file }) => file.pathname.endsWith('/versions/module/index.ts'))?.source;
 assert.ok(versionSrc, 'the Versions module is included in the plugin audit');
 const declared = new Map([...src.matchAll(/^export const (\w+) = (reducer|spacetimedb\.reducer)\(/gm)].map(([, name, how]) => [name, how]));
-const features = [workspaceSrc, serviceAccountSrc, pluginSrc, ...pluginModules.map(({ source }) => source)];
+const features = [workspaceSrc, folderSrc, serviceAccountSrc, pluginSrc, ...pluginModules.map(({ source }) => source)];
 for (const feature of features) {
   for (const [, name, how] of feature.matchAll(/^ {4}(\w+): (reducer|db\.reducer)\(/gm)) declared.set(name, how === 'reducer' ? how : 'spacetimedb.reducer');
 }
@@ -70,6 +71,8 @@ test('every exported reducer has a budgeted or explicitly exempt handler', () =>
   assert.deepEqual(exported.filter(name => !declared.has(name)), []);
   assert.match(workspaceSrc, /const reducer = hooks\.reducer;/, 'native handlers use the supplied write-budget wrapper');
   assert.match(src, /workspaceFeatures\(spacetimedb, \{\s*reducer,/, 'the native workspace group receives the same write-budget wrapper');
+  assert.match(folderSrc, /const reducer = hooks\.reducer;/, 'folder handlers use the supplied write-budget wrapper');
+  assert.match(src, /folderFeatures\(spacetimedb, \{\s*reducer,/, 'the folder group receives the same write-budget wrapper');
   assert.match(serviceAccountSrc, /const reducer = hooks\.reducer;/, 'service account management uses the supplied write-budget wrapper');
   assert.match(src, /workspaceServiceAccountFeatures\(spacetimedb, \{\s*reducer,/, 'service account management receives the same write-budget wrapper');
   assert.match(pluginSrc, /const reducer = hooks\.reducer;/, 'plugin switches use the supplied write-budget wrapper');

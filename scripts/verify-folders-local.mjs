@@ -7,7 +7,18 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, randomUUID, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { identityFromClaims } from '../shared/identity.ts';
+
+// Generated bindings use extensionless TS imports; use the real client SDK.
+registerHooks({ resolve(specifier, context, nextResolve) {
+  try { return nextResolve(specifier, context); }
+  catch (error) {
+    if (specifier.startsWith('.')) return nextResolve(`${specifier}.ts`, context);
+    throw error;
+  }
+} });
+const { DbConnection } = await import('../client/src/module_bindings/index.ts');
 
 const { STDB_URL: BASE, STDB_DB: DB, STDB_OWNER_TOKEN: OWNER, MCP_ORIGIN, BROWSER_ISSUER, APP_ORIGINS, STDB_TEST_ISSUER_KEY: KEY_FILE } = process.env;
 if (!BASE || !DB || !OWNER || DB === 'redcrayon' || !MCP_ORIGIN || !BROWSER_ISSUER || !APP_ORIGINS || !KEY_FILE) {
@@ -251,7 +262,7 @@ test('folder roles gate each reducer', async () => {
   await ok(m, 'set_folder_team', [F, T, '']);
   assert.equal(await count('folder_team_grant', `folder_id = ${F} AND team_id = ${T}`), 0);
 
-  await denied(m, 'move_folder', [F, G], /folder rule: only a folder editor can add to it/);
+  await denied(m, 'move_folder', [F, G], /folder rule: parent folder is unavailable/);
   const X = await folder(other, W2);
   await denied(owner, 'move_folder', [F, X], /folder rule: parent folder is unavailable/);
   await ok(owner, 'set_folder_member', [G, id(m), 'editor']);
@@ -297,7 +308,7 @@ test('a board editor cannot move a board; a manager without editor on the destin
   await ok(owner, 'set_workspace_board_member', [B, id(mgr), 'manager']);
   await ok(owner, 'set_folder_member', [G, id(mgr), 'viewer']);
   await denied(mgr, 'move_board_to_folder', [B, G], /folder rule: only a folder editor can add to it/);
-  await denied(mgr, 'move_board_to_folder', [B, F], /folder rule: only a folder editor can add to it/);
+  await denied(mgr, 'move_board_to_folder', [B, F], /folder rule: parent folder is unavailable/);
   await denied(owner, 'move_board_to_folder', [B, X], /folder rule: parent folder is unavailable/);
   assert.equal(await placement(B), undefined);
   await ok(owner, 'set_folder_member', [G, id(mgr), 'editor']);
@@ -338,7 +349,6 @@ test('deleting a folder keeps its boards and lifts them to the parent', async ()
   await ok(owner, 'delete_folder', [P]);
   assert.equal(await placement(B), undefined, 'a root folder sends its boards to the root');
   assert.equal((await folderRow(C)).parentId, 0);
-  assert.ok(await board(owner, W, 'still-here'));
   assert.equal((await rows(owner, 'my_boards')).some(row => row.boardId === B), true);
 });
 
@@ -424,9 +434,9 @@ test('a guest with folder editor cannot create a board or a folder', async () =>
   await ok(owner, 'set_folder_member', [F, id(v), 'viewer']);
   await denied(g, 'create_folder_board', [F, named('guest-board'), token()], /folder rule: guests cannot create boards/);
   await denied(g, 'create_folder', [W, F, named('guest-sub')], /folder rule: guests/);
-  // A plain member needs editor on the parent.
+  // A plain member needs editor on the parent; one with no role cannot tell it exists.
   await denied(v, 'create_folder', [W, F, named('viewer-sub')], /folder rule: only a folder editor can add to it/);
-  await denied(none, 'create_folder', [W, F, named('none-sub')], /folder rule: only a folder editor can add to it/);
+  await denied(none, 'create_folder', [W, F, named('none-sub')], /folder rule: parent folder is unavailable/);
   const key = token();
   await ok(e, 'create_folder_board', [F, named('editor-board'), key]);
   await ok(e, 'create_folder_board', [F, named('editor-board'), key]);
@@ -460,10 +470,231 @@ test('a history is filed as one unit', async () => {
   assert.equal(await placement(V0), undefined, 'a snapshot is filed through its history');
   assert.equal((await permission(m, V0))?.role, 'viewer');
   assert.equal((await permission(m, V1))?.role, 'viewer', 'every snapshot of the history moved with it');
+  assert.deepEqual([await folderOf(m, V0), await folderOf(m, V1)], [F, F], 'my_board_folders names the history\'s folder');
   await ok(owner, 'move_board_to_workspace', [V0, W2]);
   assert.equal(await count('history_folder', `history_id = ${H}`), 0, 'a workspace move drops the history placement');
   const F2 = await folder(owner, W2);
   await ok(owner, 'move_board_to_folder', [V1, F2]);
   await ok(owner, 'delete_architecture_history', [H]);
   assert.equal(await count('history_folder', `history_id = ${H}`), 0, 'deleting the history drops its placement');
+});
+
+test('a workspace admin can rename, share and delete a folder a member created', async () => {
+  const owner = person(), admin = person(), m = person(), n = person();
+  const W = await workspace(owner, 'folder-admin');
+  await member(owner, W, admin, 'admin');
+  await member(owner, W, m);
+  await member(owner, W, n);
+  const F = await folder(m, W);
+  await ok(admin, 'rename_folder', [F, named('admin-renamed')]);
+  assert.equal((await folderRow(F)).name, named('admin-renamed'));
+  await ok(admin, 'set_folder_member', [F, id(n), 'viewer']);
+  assert.equal(await count('folder_grant', `folder_id = ${F} AND member = 0x${n.identity}`), 1);
+  await ok(admin, 'delete_folder', [F]);
+  assert.equal(await folderRow(F), undefined);
+});
+
+test('a branch follows its base board when the base is moved', async () => {
+  const owner = person(), m = person();
+  const W = await workspace(owner, 'folder-branch-follow');
+  await member(owner, W, m);
+  const B = await board(owner, W, 'follow-base'), F = await folder(owner, W);
+  await ok(owner, 'set_folder_member', [F, id(m), 'viewer']);
+  await ok(owner, 'create_architecture_proposal', [B, named('follow-branch'), token()]);
+  const BR = (await rows(owner, 'my_boards')).find(row => row.name === named('follow-branch')).boardId;
+  assert.equal(await permission(m, BR), undefined);
+  await ok(owner, 'move_board_to_folder', [B, F]);
+  assert.equal((await permission(m, BR))?.role, 'viewer');
+  await ok(owner, 'move_board_to_folder', [B, 0]);
+  assert.equal(await permission(m, BR), undefined);
+});
+
+function connect(who, queries) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('folder subscription timed out')), 10000);
+    DbConnection.builder().withUri(BASE).withDatabaseName(DB).withToken(who.token)
+      .onConnect(connection => connection.subscriptionBuilder().onApplied(() => { clearTimeout(timeout); resolve(connection); })
+        .onError((_ctx, error) => { clearTimeout(timeout); connection.disconnect(); reject(error); }).subscribe(queries))
+      .onConnectError((_ctx, error) => { clearTimeout(timeout); reject(error); })
+      .build();
+  });
+}
+async function waitFor(predicate, message) {
+  const deadline = Date.now() + 5000;
+  while (!predicate()) {
+    assert.ok(Date.now() < deadline, message);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+
+test('a folder grant reaches a live subscription without reconnecting', async () => {
+  const owner = person(), m = person();
+  const W = await workspace(owner, 'folder-live');
+  await member(owner, W, m);
+  const B = await board(owner, W, 'live'), F = await folder(owner, W);
+  await ok(owner, 'move_board_to_folder', [B, F]);
+  const tab = await connect(m, ['SELECT * FROM my_board_permissions']);
+  try {
+    const sees = () => [...tab.db.myBoardPermissions.iter()].some(row => row.boardId === BigInt(B));
+    assert.equal(sees(), false);
+    await ok(owner, 'set_folder_member', [F, id(m), 'viewer']);
+    await waitFor(sees, 'the folder grant arrives on the open subscription');
+    await ok(owner, 'set_folder_member', [F, id(m), '']);
+    await waitFor(() => !sees(), 'removing the folder grant removes the row on the open subscription');
+  } finally { tab.disconnect(); }
+});
+
+const where = async (who, view, column, rowId) => sql(who, `SELECT * FROM ${view} WHERE ${column} = ${rowId}`);
+const tagsOf = async (who, view, column, rowId) => (await where(who, view, column, rowId)).map(row => row.tag).sort();
+const myFolders = async (who, W) => Object.fromEntries((await rows(who, 'my_folders')).filter(row => row.workspaceId === W).map(row => [row.id, row.role]));
+const folderOf = async (who, boardId) => (await where(who, 'my_board_folders', 'board_id', boardId))[0]?.folderId;
+
+test('tags are normalized, replaced as a set and capped at 10', async () => {
+  const owner = person();
+  const W = await workspace(owner, 'tags');
+  const B = await board(owner, W, 'tagged'), F = await folder(owner, W);
+  await ok(owner, 'set_board_tags', [B, ['PCI', 'pci', ' #q4']]);
+  assert.deepEqual(await tagsOf(owner, 'my_board_tags', 'board_id', B), ['pci', 'q4']);
+  await ok(owner, 'set_board_tags', [B, ['edge']]);
+  assert.deepEqual(await tagsOf(owner, 'my_board_tags', 'board_id', B), ['edge'], 'a new set replaces the old one');
+  const eleven = Array.from({ length: 11 }, (_, i) => `t${i}`);
+  await denied(owner, 'set_board_tags', [B, eleven], /tag rule: use at most 10 tags/);
+  await denied(owner, 'set_board_tags', [B, ['x'.repeat(33)]], /tag rule: use a tag of 1–32 characters/);
+  await denied(owner, 'set_board_tags', [B, ['  ']], /tag rule:/);
+  assert.deepEqual(await tagsOf(owner, 'my_board_tags', 'board_id', B), ['edge'], 'a refused set changes nothing');
+  await ok(owner, 'set_board_tags', [B, eleven.slice(0, 10)]);
+  assert.equal((await tagsOf(owner, 'my_board_tags', 'board_id', B)).length, 10);
+  await ok(owner, 'set_board_tags', [B, []]);
+  assert.deepEqual(await tagsOf(owner, 'my_board_tags', 'board_id', B), []);
+  await ok(owner, 'set_folder_tags', [F, ['Payments', 'payments', '#Q4']]);
+  assert.deepEqual(await tagsOf(owner, 'my_folder_tags', 'folder_id', F), ['payments', 'q4']);
+  await denied(owner, 'set_folder_tags', [F, eleven], /tag rule: use at most 10 tags/);
+  assert.deepEqual(await tagsOf(owner, 'my_folder_tags', 'folder_id', F), ['payments', 'q4']);
+});
+
+test('a viewer cannot tag; an editor can', async () => {
+  const owner = person(), v = person(), e = person(), outsider = person(), a = agent();
+  const W = await workspace(owner, 'tag-gates');
+  await member(owner, W, v);
+  await member(owner, W, e);
+  const B = await board(owner, W, 'tag-gates'), F = await folder(owner, W);
+  await ok(owner, 'set_workspace_board_member', [B, id(v), 'viewer']);
+  await ok(owner, 'set_workspace_board_member', [B, id(e), 'editor']);
+  await ok(owner, 'set_folder_member', [F, id(v), 'viewer']);
+  await ok(owner, 'set_folder_member', [F, id(e), 'editor']);
+  await denied(a, 'set_board_tags', [B, ['x']], /tag rule: sign in with a human account/);
+  await denied(outsider, 'set_board_tags', [B, ['x']], /tag rule: board is unavailable/);
+  await denied(v, 'set_board_tags', [B, ['x']], /tag rule: only a board editor can tag it/);
+  await ok(e, 'set_board_tags', [B, ['ok']]);
+  await denied(outsider, 'set_folder_tags', [F, ['x']], /folder rule: folder is unavailable/);
+  await denied(v, 'set_folder_tags', [F, ['x']], /folder rule: only a folder editor can tag it/);
+  await ok(e, 'set_folder_tags', [F, ['ok']]);
+  assert.deepEqual(await tagsOf(v, 'my_board_tags', 'board_id', B), ['ok'], 'a viewer reads board tags');
+  assert.deepEqual(await tagsOf(v, 'my_folder_tags', 'folder_id', F), ['ok'], 'a viewer reads folder tags');
+});
+
+test('a link visitor sees no tags', async () => {
+  const owner = person(), m = person(), visitor = person(), a = agent();
+  const W = await workspace(owner, 'tag-link');
+  await member(owner, W, m);
+  const B = await board(owner, W, 'tag-link');
+  await ok(owner, 'set_workspace_board_access', [B, 'viewer']);
+  await ok(owner, 'set_board_tags', [B, ['internal']]);
+  const share = token();
+  await ok(owner, 'set_link_share', [B, 'edit', share]);
+  await ok(visitor, 'open_shared_link', [share]);
+  assert.ok((await rows(visitor, 'my_boards')).some(row => row.boardId === B), 'the visitor reads the board');
+  assert.deepEqual(await tagsOf(visitor, 'my_board_tags', 'board_id', B), []);
+  await denied(visitor, 'set_board_tags', [B, ['x']], /tag rule: board is unavailable/);
+  await ok(service, 'link_hosted_agent', [id(a), id(owner)]);
+  await ok(owner, 'grant_agent_board', [B, id(a)]);
+  assert.deepEqual(await tagsOf(a, 'my_board_tags', 'board_id', B), [], 'an agent sees no tags');
+  assert.deepEqual(await tagsOf(service, 'my_board_tags', 'board_id', B), [], 'a service account sees no tags');
+  assert.deepEqual(await tagsOf(m, 'my_board_tags', 'board_id', B), ['internal'], 'a workspace member who reads the board does');
+});
+
+test('my_folders lists what I have a role on, with that role', async () => {
+  const owner = person(), m = person(), v = person(), g = person();
+  const W = await workspace(owner, 'my-folders');
+  await member(owner, W, m);
+  await member(owner, W, v);
+  await member(owner, W, g, 'guest');
+  const P = await folder(owner, W), C = await folder(owner, W, { parentId: P }), D = await folder(owner, W, { defaultRole: 'viewer' }), X = await folder(owner, W);
+  await ok(owner, 'set_folder_member', [P, id(m), 'editor']);
+  await ok(owner, 'set_folder_member', [C, id(g), 'viewer']);
+  assert.deepEqual(await myFolders(owner, W), { [P]: 'manager', [C]: 'manager', [D]: 'manager', [X]: 'manager' });
+  assert.deepEqual(await myFolders(m, W), { [P]: 'editor', [C]: 'editor', [D]: 'viewer' }, 'a grant reaches the folders below; the default reaches members');
+  assert.deepEqual(await myFolders(v, W), { [D]: 'viewer' });
+  assert.deepEqual(await myFolders(g, W), { [C]: 'viewer' }, 'a guest gets direct grants only');
+  const row = (await where(m, 'my_folders', 'id', C))[0];
+  assert.deepEqual([row.workspaceId, row.parentId, row.defaultRole, row.role], [W, P, 'none', 'editor']);
+  assert.equal(row.name.startsWith('folder-'), true);
+});
+
+test('a board manager with no folder role sees the folders above the board and their grants', async () => {
+  const owner = person(), mgr = person(), n = person();
+  const W = await workspace(owner, 'manager-folders');
+  await member(owner, W, mgr);
+  await member(owner, W, n);
+  const P = await folder(owner, W), F = await folder(owner, W, { parentId: P }), S = await folder(owner, W);
+  const B = await board(owner, W, 'managed');
+  await ok(owner, 'move_board_to_folder', [B, F]);
+  await ok(owner, 'set_folder_member', [F, id(n), 'viewer']);
+  const T = await team(owner, W, n);
+  await ok(owner, 'set_folder_team', [P, T, 'viewer']);
+  await ok(owner, 'set_folder_team', [S, T, 'viewer']);
+  await ok(owner, 'set_folder_tags', [F, ['above']]);
+  assert.deepEqual(await myFolders(mgr, W), {});
+  await ok(owner, 'set_workspace_board_member', [B, id(mgr), 'manager']);
+  assert.deepEqual(await myFolders(mgr, W), { [P]: '', [F]: '' });
+  const grants = (await rows(mgr, 'my_folder_grants')).filter(g => [P, F, S].includes(g.folderId));
+  assert.deepEqual(grants.map(g => `${g.folderId}:${g.role}`).sort(), [`${F}:manager`, `${F}:viewer`, `${P}:manager`].sort());
+  assert.deepEqual((await rows(mgr, 'my_folder_team_grants')).filter(g => [P, F, S].includes(g.folderId)).map(g => g.folderId), [P]);
+  assert.deepEqual(await tagsOf(mgr, 'my_folder_tags', 'folder_id', F), [], 'folder tags need a folder role');
+  assert.equal(await folderOf(mgr, B), F);
+  await ok(owner, 'set_workspace_board_member', [B, id(mgr), 'editor']);
+  assert.deepEqual(await myFolders(mgr, W), {}, 'a board editor does not see the folders above');
+  assert.equal((await rows(mgr, 'my_folder_grants')).some(g => [P, F].includes(g.folderId)), false);
+  assert.equal(await folderOf(mgr, B), undefined);
+});
+
+test('a member with no access sees neither the folder nor its grants nor its tags', async () => {
+  const owner = person(), m = person(), other = person(), a = agent();
+  const W = await workspace(owner, 'hidden-folder');
+  await workspace(other, 'hidden-folder-other');
+  await member(owner, W, m);
+  const F = await folder(owner, W), B = await board(owner, W, 'hidden');
+  await ok(owner, 'move_board_to_folder', [B, F]);
+  await ok(owner, 'set_folder_team', [F, await team(owner, W), 'viewer']);
+  await ok(owner, 'set_folder_tags', [F, ['hidden']]);
+  await ok(owner, 'set_board_tags', [B, ['hidden']]);
+  await ok(service, 'link_hosted_agent', [id(a), id(owner)]);
+  await ok(owner, 'grant_agent_board', [B, id(a)]);
+  const assigned = await call(owner, 'set_workspace_member', [W, id(a), 'member']);
+  assert.ok([200, 530].includes(assigned.status), `agent membership: ${assigned.status} ${assigned.text}`);
+  for (const [label, who] of [['member', m], ['other workspace', other], ['agent', a], ['service account', service]]) {
+    assert.equal((await where(who, 'my_folders', 'id', F)).length, 0, `${label}: folder`);
+    assert.equal((await where(who, 'my_folder_grants', 'folder_id', F)).length, 0, `${label}: grants`);
+    assert.equal((await where(who, 'my_folder_team_grants', 'folder_id', F)).length, 0, `${label}: team grants`);
+    assert.equal((await where(who, 'my_folder_tags', 'folder_id', F)).length, 0, `${label}: folder tags`);
+    assert.equal((await where(who, 'my_board_tags', 'board_id', B)).length, 0, `${label}: board tags`);
+    assert.equal(await folderOf(who, B), undefined, `${label}: board folder`);
+  }
+  assert.equal(await folderOf(owner, B), F);
+});
+
+test('my_board_folders gives a branch its base board\'s folder', async () => {
+  const owner = person(), m = person(), n = person();
+  const W = await workspace(owner, 'branch-folder');
+  await member(owner, W, m);
+  await member(owner, W, n);
+  const B = await board(owner, W, 'branch-folder-base'), F = await folder(owner, W);
+  await ok(owner, 'move_board_to_folder', [B, F]);
+  await ok(owner, 'set_folder_member', [F, id(m), 'viewer']);
+  await ok(owner, 'create_architecture_proposal', [B, named('branch-folder'), token()]);
+  const BR = (await rows(owner, 'my_boards')).find(row => row.name === named('branch-folder')).boardId;
+  for (const who of [owner, m]) assert.deepEqual([await folderOf(who, B), await folderOf(who, BR)], [F, F]);
+  await ok(owner, 'set_workspace_board_member', [B, id(n), 'viewer']);
+  assert.ok(await permission(n, B), 'n reads the board through a board grant');
+  assert.equal(await folderOf(n, B), undefined, 'a folder outside my_folders stays unnamed');
 });

@@ -1,6 +1,6 @@
 import { table, t, SenderError } from 'spacetimedb/server';
 import { boardRole, roleRank, strongestRole } from './workspace-policy';
-import { folderChain, chainInputs, folderName, wouldCycle, subtreeDepth, type RoleInputs } from './folder-policy';
+import { folderChain, chainInputs, folderName, tagList, wouldCycle, subtreeDepth, type RoleInputs } from './folder-policy';
 import { LIMITS } from './limits';
 import { isWorkspaceMachine } from './workspace-service-accounts';
 // workspaces.ts imports this file too: use these inside function bodies only.
@@ -46,10 +46,13 @@ export function boardFolderInputs(ctx: any, boardId: bigint, workspaceId: bigint
   return folderInputs(ctx, folderOfBoard(ctx, boardId), workspaceId, identity, member);
 }
 
+// Folder roles belong to people: not workspace machines, agents, service accounts or disabled accounts.
+const isPerson = (ctx: any, identity: any): boolean => !isWorkspaceMachine(ctx, identity)
+  && ctx.db.workspaceAccount.identity.find(identity)?.disabled === false
+  && !ctx.db.agentLink.agent.find(identity) && !ctx.db.serviceAccount.identity.find(identity);
+
 export function folderRole(ctx: any, folderId: bigint, identity = ctx.sender): string {
-  if (isWorkspaceMachine(ctx, identity)) return '';
-  if (ctx.db.workspaceAccount.identity.find(identity)?.disabled !== false) return '';
-  if (ctx.db.agentLink.agent.find(identity) || ctx.db.serviceAccount.identity.find(identity)) return '';
+  if (!isPerson(ctx, identity)) return '';
   const folder = ctx.db.folder.id.find(folderId);
   if (!folder) return '';
   const member = membership(ctx, folder.workspaceId, identity);
@@ -75,7 +78,34 @@ export function dropTeamFolderGrants(ctx: any, teamId: bigint): void {
   for (const g of [...ctx.db.folderTeamGrant.teamId.filter(teamId)]) ctx.db.folderTeamGrant.id.delete(g.id);
 }
 
-export function folderFeatures(_db: any, hooks: any): any {
+/** folderRole for every folder of the sender's workspaces in one pass, plus the folders above a board they manage (role ''). */
+function myFolders(ctx: any): Map<bigint, { folder: any; role: string }> {
+  const out = new Map<bigint, { folder: any; role: string }>();
+  if (!isPerson(ctx, ctx.sender)) return out;
+  const direct = new Map<bigint, string>();
+  for (const g of ctx.db.folderGrant.member.filter(ctx.sender)) direct.set(g.folderId, strongestRole(direct.get(g.folderId) ?? '', g.role));
+  for (const m of ctx.db.workspaceMember.member.filter(ctx.sender)) {
+    const folders = new Map<bigint, any>([...ctx.db.folder.workspaceId.filter(m.workspaceId)].map((f: any) => [f.id, f]));
+    const find = (id: bigint) => folders.get(id);
+    const team = new Map<bigint, string>();
+    if (m.role === 'member') for (const tm of ctx.db.workspaceTeamMember.member.filter(ctx.sender)) {
+      if (ctx.db.workspaceTeam.id.find(tm.teamId)?.workspaceId !== m.workspaceId) continue;
+      for (const g of ctx.db.folderTeamGrant.teamId.filter(tm.teamId)) team.set(g.folderId, strongestRole(team.get(g.folderId) ?? '', g.role));
+    }
+    for (const folder of folders.values()) {
+      const inputs = chainInputs(folderChain(find, folder.id, m.workspaceId), (id: bigint) => ({ direct: direct.get(id) ?? '', team: team.get(id) ?? '' }));
+      const role = boardRole(m.role, inputs.workspace, inputs.team, inputs.direct);
+      if (role) out.set(folder.id, { folder, role });
+    }
+    for (const scope of ctx.db.boardWorkspace.workspaceId.filter(m.workspaceId)) {
+      const chain = folderChain(find, folderOfBoard(ctx, scope.boardId), m.workspaceId);
+      if (chain.some(f => !out.has(f.id)) && humanBoardRole(ctx, scope.boardId) === 'manager') for (const f of chain) if (!out.has(f.id)) out.set(f.id, { folder: f, role: '' });
+    }
+  }
+  return out;
+}
+
+export function folderFeatures(db: any, hooks: any): any {
   const reducer = hooks.reducer;
   const human = (ctx: any) => requireHuman(ctx, hooks.isHuman, 'folder rule');
   const find = (ctx: any) => (id: bigint) => ctx.db.folder.id.find(id);
@@ -99,8 +129,9 @@ export function folderFeatures(_db: any, hooks: any): any {
       return 0;
     }
     const parent = ctx.db.folder.id.find(parentId);
-    if (!parent || parent.workspaceId !== workspaceId) throw new SenderError('folder rule: parent folder is unavailable');
-    if (roleRank(folderRole(ctx, parentId)) < roleRank('editor')) throw new SenderError('folder rule: only a folder editor can add to it');
+    const rank = parent?.workspaceId === workspaceId ? roleRank(folderRole(ctx, parentId)) : 0;
+    if (rank === 0) throw new SenderError('folder rule: parent folder is unavailable');
+    if (rank < roleRank('editor')) throw new SenderError('folder rule: only a folder editor can add to it');
     return folderChain(find(ctx), parentId, workspaceId).length;
   };
   const named = (value: string) => { try { return folderName(value); } catch (e) { throw new SenderError((e as Error).message); } };
@@ -114,6 +145,15 @@ export function folderFeatures(_db: any, hooks: any): any {
     ctx.db[key][column].delete(row[column]);
     if (row.folderId !== 0n) ctx.db[key].insert(row);
   };
+  const retag = (ctx: any, key: 'boardTag' | 'folderTag', column: 'boardId' | 'folderId', rowId: bigint, values: string[]) => {
+    let tags: string[];
+    try { tags = tagList(values); } catch (e) { throw new SenderError((e as Error).message); }
+    for (const row of [...ctx.db[key][column].filter(rowId)]) ctx.db[key].id.delete(row.id);
+    for (const tag of tags) ctx.db[key].insert({ id: 0n, [column]: rowId, tag });
+  };
+  const MyFolder = t.row('MyFolder', { id: t.u64().primaryKey(), workspaceId: t.u64(), parentId: t.u64(), name: t.string(), defaultRole: t.string(), role: t.string() });
+  const MyBoardFolder = t.row('MyBoardFolder', { boardId: t.u64().primaryKey(), folderId: t.u64() });
+  const grantsOf = (key: 'folderGrant' | 'folderTeamGrant') => (ctx: any) => [...myFolders(ctx).keys()].flatMap(id => [...ctx.db[key].folderId.filter(id)]);
   return {
     createFolder: reducer({ workspaceId: t.u64(), parentId: t.u64(), name: t.string() }, (ctx: any, args: any) => {
       human(ctx);
@@ -181,6 +221,34 @@ export function folderFeatures(_db: any, hooks: any): any {
       grantRole(args.role);
       if (ctx.db.workspaceTeam.id.find(args.teamId)?.workspaceId !== folder.workspaceId) throw new SenderError('folder rule: folder and team must belong to the same workspace');
       upsert(ctx, 'folderTeamGrant', folder.id, (g: any) => g.teamId === args.teamId, { teamId: args.teamId }, args.role);
+    }),
+    // Tags grant nothing; they sort and find what the tagger can already edit.
+    setBoardTags: reducer({ boardId: t.u64(), tags: t.array(t.string()) }, (ctx: any, args: any) => {
+      requireHuman(ctx, hooks.isHuman, 'tag rule');
+      const scope = ctx.db.boardWorkspace.boardId.find(args.boardId);
+      const rank = scope && membership(ctx, scope.workspaceId) ? roleRank(humanBoardRole(ctx, args.boardId)) : 0;
+      if (rank === 0) throw new SenderError('tag rule: board is unavailable');
+      if (rank < roleRank('editor')) throw new SenderError('tag rule: only a board editor can tag it');
+      retag(ctx, 'boardTag', 'boardId', args.boardId, args.tags);
+    }),
+    setFolderTags: reducer({ folderId: t.u64(), tags: t.array(t.string()) }, (ctx: any, args: any) => {
+      held(ctx, args.folderId, 'editor', 'tag it');
+      retag(ctx, 'folderTag', 'folderId', args.folderId, args.tags);
+    }),
+    myFolders: db.view({ name: 'my_folders', public: true }, t.array(MyFolder), (ctx: any) => [...myFolders(ctx).values()].map(({ folder: f, role }) => ({ id: f.id, workspaceId: f.workspaceId, parentId: f.parentId, name: f.name, defaultRole: f.defaultRole, role }))),
+    myFolderGrants: db.view({ name: 'my_folder_grants', public: true }, t.array(folderTables.folderGrant.rowType), grantsOf('folderGrant')),
+    myFolderTeamGrants: db.view({ name: 'my_folder_team_grants', public: true }, t.array(folderTables.folderTeamGrant.rowType), grantsOf('folderTeamGrant')),
+    myFolderTags: db.view({ name: 'my_folder_tags', public: true }, t.array(folderTables.folderTag.rowType), (ctx: any) => [...myFolders(ctx)].filter(([, f]) => f.role).flatMap(([id]) => [...ctx.db.folderTag.folderId.filter(id)])),
+    myBoardFolders: db.view({ name: 'my_board_folders', public: true }, t.array(MyBoardFolder), (ctx: any) => {
+      const mine = myFolders(ctx);
+      if (mine.size === 0) return [];
+      return [...hooks.readableBoardIds(ctx) as Set<bigint>].flatMap(boardId => { const folderId = folderOfBoard(ctx, boardId); return mine.has(folderId) ? [{ boardId, folderId }] : []; });
+    }),
+    // Link visitors, agents and public-board readers read the board but not its tags.
+    myBoardTags: db.view({ name: 'my_board_tags', public: true }, t.array(folderTables.boardTag.rowType), (ctx: any) => {
+      const workspaces = new Set(isPerson(ctx, ctx.sender) ? [...ctx.db.workspaceMember.member.filter(ctx.sender)].map((m: any) => m.workspaceId) : []);
+      if (workspaces.size === 0) return [];
+      return [...hooks.readableBoardIds(ctx) as Set<bigint>].filter(id => workspaces.has(ctx.db.boardWorkspace.boardId.find(id)?.workspaceId)).flatMap(id => [...ctx.db.boardTag.boardId.filter(id)]);
     }),
   };
 }

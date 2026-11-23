@@ -6205,6 +6205,7 @@ function createWorkspaceBoard(ctx: any, args: any, workspace: any): void {
 export const nativeFolders = spacetimedb.exportGroup(folderFeatures(spacetimedb, {
   reducer,
   isHuman: workspaceHuman,
+  readableBoardIds,
   createBoard: createWorkspaceBoard,
 }));
 
