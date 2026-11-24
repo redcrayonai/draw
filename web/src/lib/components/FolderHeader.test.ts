@@ -3,6 +3,9 @@ import { render, screen, fireEvent } from '@testing-library/svelte';
 import { createRawSnippet } from 'svelte';
 import { Timestamp } from 'spacetimedb';
 vi.mock('$lib/config', () => ({ config: { spacetimeDb: 'redcrayon-test' } }));
+const h = vi.hoisted(() => ({ moveFolder: vi.fn(async (_: unknown) => {}) }));
+vi.mock('$lib/stdb', () => ({ getConn: () => ({ reducers: h }) }));
+import { myFolders, resetFolders } from '$lib/folders';
 import FolderHeader from './FolderHeader.svelte';
 
 const folder = (id: bigint, parentId: bigint, name: string) => ({ id, workspaceId: 4n, parentId, name, defaultRole: 'none', role: 'manager' });
@@ -28,5 +31,39 @@ describe('FolderHeader', () => {
     expect(screen.getByRole('dialog', { name: 'Share Checkout' })).toBeInTheDocument();
     await rerender(props([payments]));
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('lets a folder manager move the folder: never into itself, nor where it is, nor a folder they only view', async () => {
+    myFolders.set([payments, checkout, folder(3n, 0n, 'Platform'), { ...folder(4n, 0n, 'Read only'), role: 'viewer' }, folder(5n, 2n, 'Inside')]);
+    render(FolderHeader, { props: props([payments, checkout]) });
+    await fireEvent.click(screen.getByRole('button', { name: 'folder actions' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'move folder' }));
+    const dialog = screen.getByRole('form', { name: 'Move Checkout to a folder' });
+    expect([...dialog.querySelectorAll('label')].map(l => l.textContent!.trim())).toEqual(['Workspace root', 'Platform']);
+    await fireEvent.click(screen.getByRole('radio', { name: 'Platform' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'move' }));
+    expect(h.moveFolder).toHaveBeenCalledWith({ folderId: 2n, parentId: 3n });
+    await vi.waitFor(() => expect(screen.queryByRole('form', { name: 'Move Checkout to a folder' })).toBeNull());
+    resetFolders();
+  });
+
+  it('offers no move to a folder editor', async () => {
+    const editor = { ...checkout, role: 'editor' };
+    render(FolderHeader, { props: { ...props([payments, editor]), workspace: { ...props([]).workspace, role: 'member' } } });
+    await fireEvent.click(screen.getByRole('button', { name: 'folder actions' }));
+    expect(screen.getByRole('button', { name: 'rename' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'move folder' })).toBeNull();
+  });
+
+  it('says a deleted folder\'s boards go to the folder above when that folder is hidden', async () => {
+    const { unmount } = render(FolderHeader, { props: props([checkout]) });
+    await fireEvent.click(screen.getByRole('button', { name: 'folder actions' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'delete' }));
+    expect(screen.getByText(/move up to the folder above\./)).toBeInTheDocument();
+    unmount();
+    render(FolderHeader, { props: props([payments]) });
+    await fireEvent.click(screen.getByRole('button', { name: 'folder actions' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'delete' }));
+    expect(screen.getByText(/move up to the top level of Acme\./)).toBeInTheDocument();
   });
 });

@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { appHref } from '$lib/boards';
-  import { canAddTo, sharedThrough, shareLine, folderGrants, folderTeamGrants, type MyFolder } from '$lib/folders';
+  import { canAddTo, sharedThrough, shareLine, hiddenAbove, audienceChange, changeLines, withoutAdmins, myFolders, folderGrants, folderTeamGrants, type MyFolder } from '$lib/folders';
   import { workspaceMembers, workspaceTeams, type Workspace } from '$lib/workspaces';
+  import { callReducer } from '$lib/reducer';
   import TagEditor from './TagEditor.svelte';
   import FolderAccess from './FolderAccess.svelte';
+  import MoveToFolderDialog from './MoveToFolderDialog.svelte';
   import Button from './Button.svelte';
   let { workspace, path, count, tools, canBoard, canFolder, disabled = false, onnewboard, oncreatefolder, tags = [], suggestions = [], onrename, ondelete, ontags }: {
     /** the workspace the page shows; none on All boards */
@@ -29,13 +31,21 @@
   const folder = $derived(path.at(-1));
   // the module's rules: rename and tag need folder editor, delete needs folder manager
   const canEdit = $derived(!!folder && canAddTo(folder, workspace?.role ?? ''));
+  // a folder's managers delete it, or move it with everything inside it (its id stays, so the page stays on it)
   const canDelete = $derived(folder?.role === 'manager');
+  const workspaceFolders = $derived(folder ? $myFolders.filter(f => f.workspaceId === folder.workspaceId) : []);
+  const moveChange = (to: bigint) => {
+    const members = $workspaceMembers.filter(m => m.workspaceId === folder!.workspaceId);
+    // an owner or admin keeps every folder, so their grants never gain or lose anything
+    const keys = audienceChange(folder!.id, to, workspaceFolders, withoutAdmins($folderGrants, members), $folderTeamGrants, true);
+    return changeLines(keys, members, $workspaceTeams.filter(t => t.workspaceId === folder!.workspaceId), workspace?.name ?? 'the workspace');
+  };
   // anyone who sees the folder sees what its chain shares; only its managers change it (FolderAccess)
   const shared = $derived(folder ? sharedThrough(path, folder.id, $folderGrants, $folderTeamGrants, $workspaceTeams.filter(t => t.workspaceId === folder.workspaceId), workspace?.name ?? 'the workspace', $workspaceMembers.filter(m => m.workspaceId === folder.workspaceId)) : null);
   const folderHref = (id?: bigint) => appHref(`/dashboard?workspace=${workspace?.id}${id ? `&folder=${id}` : ''}`);
 
   let open = $state<'new' | 'folder' | null>(null);
-  let form = $state<'folder' | 'rename' | 'delete' | null>(null);
+  let form = $state<'folder' | 'rename' | 'delete' | 'move' | null>(null);
   let text = $state('');
   let busy = $state(false);
   let error = $state('');
@@ -111,7 +121,7 @@
     {#if folder}
       <span class="share-wide"><Button aria-expanded={sharing} onclick={share}>share folder</Button></span>
       <!-- on a phone the share button moves into this menu -->
-      {@render menu('folder', 'folder actions', [['share folder', share, 'narrow-only'], ...(canEdit ? [['rename', () => start('rename')]] : []), ...(canDelete ? [['delete', () => start('delete')]] : [])] as [string, () => void, string?][], !canEdit && !canDelete)}
+      {@render menu('folder', 'folder actions', [['share folder', share, 'narrow-only'], ...(canEdit ? [['rename', () => start('rename')]] : []), ...(canDelete ? [['move folder', () => start('move')]] : []), ...(canDelete ? [['delete', () => start('delete')]] : [])] as [string, () => void, string?][], !canEdit && !canDelete)}
     {/if}
     {#if canFolder}
       {@render menu('new', 'new', [...(canBoard ? [['board', onnewboard]] : []), ['folder', () => start('folder')]] as [string, () => void][])}
@@ -137,10 +147,15 @@
   {/if}
 </header>
 
-{#if form}
+{#if form === 'move' && folder}
+  <div class="move">
+    <MoveToFolderDialog subject={{ kind: 'folder', id: folder.id, name: folder.name }} folders={workspaceFolders} current={folder.parentId} change={moveChange}
+      onmove={(to) => callReducer((c) => c.reducers.moveFolder({ folderId: folder.id, parentId: to }))} root={workspace?.role !== 'guest'} onclose={() => (form = null)} />
+  </div>
+{:else if form}
   <form class="dialog" aria-label={form === 'folder' ? 'New folder' : `${form === 'rename' ? 'Rename' : 'Delete'} ${folder?.name}`} onsubmit={submit}>
     {#if form === 'delete'}
-      <p class="prose">Delete the folder “{folder?.name}”? Its boards and folders move up to {path.at(-2)?.name ?? `the top level of ${workspace?.name}`}. No board is deleted. Access given through this folder ends.</p>
+      <p class="prose">Delete the folder “{folder?.name}”? Its boards and folders move up to {path.at(-2)?.name ?? (hiddenAbove(path) ? 'the folder above' : `the top level of ${workspace?.name}`)}. No board is deleted. Access given through this folder ends.</p>
       <label class="field"><span>Folder name to confirm deletion</span><input bind:this={input} bind:value={text} placeholder={folder?.name} disabled={busy} onkeydown={(e) => e.key === 'Escape' && (form = null)} /></label>
     {:else}
       <label class="field"><span>Folder name</span><input bind:this={input} bind:value={text} disabled={busy} onkeydown={(e) => e.key === 'Escape' && (form = null)} /></label>
@@ -203,6 +218,7 @@
     padding: 0 12px; font: 400 13px/1 var(--rc-sans); color: var(--rc-ink); }
   .row { display: flex; gap: 8px; }
   .row :global(.btn) { min-height: 36px; }
+  .move { max-width: 480px; margin-bottom: 20px; }
   .alert { flex-basis: 100%; }
   .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: -4px 0 16px; }
   .shared { margin: 0; font: 400 13px/1.5 var(--rc-sans); color: var(--rc-ink); overflow-wrap: anywhere; }
