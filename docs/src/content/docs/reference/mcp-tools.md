@@ -124,4 +124,4 @@ exist. Agents cannot change the owner's storage setting. See
 Share links, embeds, workspace membership and consent are human controls. This
 reference lists the board tools, not dashboard access-management actions.
 
-Boards an agent creates land at the workspace top level. Agents get no access through folders.
+Boards an agent creates land at the workspace top level. An incident board and a branch are the exceptions: each stays in the folder of the board it came from. Agents get no access through folders.
