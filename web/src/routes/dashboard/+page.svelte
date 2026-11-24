@@ -26,7 +26,7 @@
   import { filterFeed } from '$lib/activity';
   import BoardCard from '$lib/components/BoardCard.svelte';
   import BoardTile from '$lib/components/BoardTile.svelte';
-  import { boardTags, folderTags, tagCounts, myFolders, boardFolders, folderGrants, folderTeamGrants, folderPath, boardsIn, folderCounts, withBranches, audienceChange, audienceNames, canAddTo, placedIn } from '$lib/folders';
+  import { boardTags, folderTags, tagCounts, myFolders, boardFolders, folderGrants, folderTeamGrants, folderPath, boardsIn, folderCounts, withBranches, audienceChange, audienceNames, canAddTo, placedIn, withoutAdmins } from '$lib/folders';
   import FolderHeader from '$lib/components/FolderHeader.svelte';
   import TagPill from '$lib/components/TagPill.svelte';
   import TagChip from '$lib/components/TagChip.svelte';
@@ -149,9 +149,11 @@
       mode === null ? c.reducers.stopLinkShare({ boardId }) : c.reducers.setLinkShare({ boardId, mode, token: newShareToken() })
     );
   const audience = (boardId: bigint, to: bigint) => {
-    const keys = audienceChange(placed(boardId), to, $myFolders, $folderGrants, $folderTeamGrants);
     const id = workspaceOf(boardId);
-    const names = (k: string[]) => audienceNames(k, $workspaceMembers.filter(m => m.workspaceId === id), $workspaceTeams.filter(t => t.workspaceId === id), $myWorkspaces.find(w => w.id === id)?.name ?? 'the workspace');
+    const members = $workspaceMembers.filter(m => m.workspaceId === id);
+    // an owner or admin keeps every board, so their folder grants never gain or lose anything
+    const keys = audienceChange(placed(boardId), to, $myFolders, withoutAdmins($folderGrants, members), $folderTeamGrants);
+    const names = (k: string[]) => audienceNames(k, members, $workspaceTeams.filter(t => t.workspaceId === id), $myWorkspaces.find(w => w.id === id)?.name ?? 'the workspace');
     return { gains: names(keys.gains), loses: names(keys.loses) };
   };
   const shareWithAgent = (boardId: bigint, agentHex: string, on: boolean) => {

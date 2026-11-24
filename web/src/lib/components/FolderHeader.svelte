@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { appHref } from '$lib/boards';
-  import { canAddTo, type MyFolder } from '$lib/folders';
-  import type { Workspace } from '$lib/workspaces';
+  import { canAddTo, sharedThrough, folderGrants, folderTeamGrants, type MyFolder } from '$lib/folders';
+  import { workspaceMembers, workspaceTeams, type Workspace } from '$lib/workspaces';
   import TagEditor from './TagEditor.svelte';
+  import FolderAccess from './FolderAccess.svelte';
   import Button from './Button.svelte';
   let { workspace, path, count, tools, canBoard, canFolder, disabled = false, onnewboard, oncreatefolder, tags = [], suggestions = [], onrename, ondelete, ontags }: {
     /** the workspace the page shows; none on All boards */
@@ -29,6 +30,8 @@
   // the module's rules: rename and tag need folder editor, delete needs folder manager
   const canEdit = $derived(!!folder && canAddTo(folder, workspace?.role ?? ''));
   const canDelete = $derived(folder?.role === 'manager');
+  // anyone who sees the folder sees what its chain shares; only its managers change it (FolderAccess)
+  const shared = $derived(folder ? sharedThrough(path, folder.id, $folderGrants, $folderTeamGrants, $workspaceTeams.filter(t => t.workspaceId === folder.workspaceId), workspace?.name ?? 'the workspace', $workspaceMembers.filter(m => m.workspaceId === folder.workspaceId)) : null);
   const folderHref = (id?: bigint) => appHref(`/dashboard?workspace=${workspace?.id}${id ? `&folder=${id}` : ''}`);
 
   let open = $state<'new' | 'folder' | null>(null);
@@ -40,8 +43,23 @@
   $effect(() => input?.focus());
   const ready = $derived(form === 'delete' ? text === folder?.name : !!text.trim() && !(form === 'rename' && text.trim() === folder?.name));
 
+  let sharing = $state(false);
+  let opener: HTMLElement | undefined;
+  function share() {
+    const from = document.activeElement as HTMLElement | null;
+    // from the menu, focus goes back to the menu's button: the item is gone once the menu closes
+    opener = (from?.closest('.pop') ? from.closest('.menu')?.querySelector('button') : from) ?? undefined;
+    form = null;
+    sharing = true;
+  }
+  function unshare() {
+    sharing = false;
+    opener?.focus();
+  }
+
   function start(next: typeof form) {
     if (busy) return;
+    sharing = false;
     text = next === 'rename' ? folder?.name ?? '' : '';
     error = '';
     form = next;
@@ -74,12 +92,12 @@
 
 <svelte:window onclick={(e) => { if (open && !(e.target as Element).closest?.('.menu')) open = null; }} />
 
-{#snippet menu(key: 'new' | 'folder', label: string, items: [string, () => void][])}
-  <div class="menu">
+{#snippet menu(key: 'new' | 'folder', label: string, items: [string, () => void, string?][], narrow = false)}
+  <div class="menu" class:narrow-only={narrow}>
     <Button variant={key === 'new' ? 'primary' : 'secondary'} {disabled} aria-expanded={open === key} onkeydown={menuKey} onclick={() => (open = open === key ? null : key)}>{label}<span class="caret" aria-hidden="true">▾</span></Button>
     {#if open === key}
       <div class="pop">
-        {#each items as [item, run] (item)}<button type="button" onkeydown={menuKey} onclick={() => { open = null; run(); }}>{item}</button>{/each}
+        {#each items as [item, run, cls] (item)}<button type="button" class={cls} onkeydown={menuKey} onclick={() => { open = null; run(); }}>{item}</button>{/each}
       </div>
     {/if}
   </div>
@@ -97,8 +115,10 @@
   </div>
   <div class="tools">
     {@render tools()}
-    {#if canEdit || canDelete}
-      {@render menu('folder', 'folder actions', [...(canEdit ? [['rename', () => start('rename')]] : []), ...(canDelete ? [['delete', () => start('delete')]] : [])] as [string, () => void][])}
+    {#if folder}
+      <span class="share-wide"><Button aria-expanded={sharing} onclick={share}>share folder</Button></span>
+      <!-- a narrow header has no room for the share button, so it moves into this menu -->
+      {@render menu('folder', 'folder actions', [['share folder', share, 'narrow-only'], ...(canEdit ? [['rename', () => start('rename')]] : []), ...(canDelete ? [['delete', () => start('delete')]] : [])] as [string, () => void, string?][], !canEdit && !canDelete)}
     {/if}
     {#if canFolder}
       {@render menu('new', 'new', [...(canBoard ? [['board', onnewboard]] : []), ['folder', () => start('folder')]] as [string, () => void][])}
@@ -125,9 +145,16 @@
   </form>
 {/if}
 
-{#if folder && (tags.length || canEdit)}
-  <div class="strip" role="group" aria-label="Folder tags">
-    <TagEditor {tags} {suggestions} disabled={disabled || !canEdit} onchange={ontags} />
+{#if sharing && folder}
+  <FolderAccess {folder} {path} {disabled} onclose={unshare} />
+{/if}
+
+{#if folder && (shared || tags.length || canEdit)}
+  <div class="strip">
+    {#if shared}<p class="shared">Shared through {shared.folder.name}: {shared.text}</p>{/if}
+    {#if tags.length || canEdit}
+      <div class="tag-group" role="group" aria-label="Folder tags"><TagEditor {tags} {suggestions} disabled={disabled || !canEdit} onchange={ontags} /></div>
+    {/if}
   </div>
 {/if}
 
@@ -170,7 +197,16 @@
   .row { display: flex; gap: 8px; }
   .row :global(.btn) { min-height: 36px; }
   .alert { flex-basis: 100%; }
-  .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 16px; }
+  .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: -4px 0 16px; }
+  .shared { margin: 0; font: 400 13px/1.5 var(--rc-sans); color: var(--rc-ink); overflow-wrap: anywhere; }
+  .tag-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  /* "share folder" is a button only while title and tools have room for it; narrower (1440px with
+     the inspector, phones) it moves into "folder actions" so the path and tools keep their rows */
+  .narrow-only { display: none; }
+  @container (max-width: 999px) {
+    .share-wide { display: none; }
+    .narrow-only { display: block; }
+  }
   @media (max-width: 600px) {
     .tools { width: 100%; }
     .tools :global(.wrap) { flex: 1 1 100%; }

@@ -8,7 +8,8 @@
   import { WEB_PARTS } from '$lib/plugin-mounts';
   import TagEditor from './TagEditor.svelte';
   import MoveToFolderDialog from './MoveToFolderDialog.svelte';
-  import { folderPath, type MyFolder } from '$lib/folders';
+  import { folderPath, sharedThrough, folderGrants, folderTeamGrants, type MyFolder } from '$lib/folders';
+  import { workspaceMembers, workspaceTeams } from '$lib/workspaces';
   import Badge from './Badge.svelte';
   import Button from './Button.svelte';
   let { board, permission, workspaces = [], slug = '', teams = [], onclose, onshare, onlink, onrename, ondelete, version, disabled = false, agents = [], granted = [], onagent, tags = [], suggestions = [], ontags, folders = [], folderId = 0n, change, onmove, root = true }: {
@@ -55,6 +56,8 @@
   const manager = $derived(permission?.canManage ?? board.access === 'owner');
   const native = $derived(permission?.workspaceId !== undefined && permission.workspaceId !== 0n);
   const workspace = $derived(workspaces.find(workspace => workspace.id === permission?.workspaceId));
+  // who else reaches this board through its folders; nothing when the chain grants nothing
+  const inherited = $derived(native && folderId ? sharedThrough(folders, folderId, $folderGrants, $folderTeamGrants, $workspaceTeams.filter(t => t.workspaceId === permission?.workspaceId), workspace?.name ?? 'the workspace', $workspaceMembers.filter(m => m.workspaceId === permission?.workspaceId)) : null);
   const kind = $derived(cardState(board));
   const href = $derived(slug ? authenticatedHref(canvasHref(slug)) : undefined);
   const intent = $derived(version?.assertionMode === 'intent');
@@ -176,6 +179,7 @@
   {#if ontags && (tags.length > 0 || permission?.canEdit)}
     <div class="tags"><span class="label">Tags</span><TagEditor {tags} {suggestions} disabled={disabled || !permission?.canEdit} onchange={ontags} /></div>
   {/if}
+  {#if inherited}<p class="inherited">Also shared through folder {inherited.folder.name}: {inherited.text}</p>{/if}
 
   {#if manager && !version && (onrename || ondelete)}
     <div class="manage">
@@ -294,6 +298,7 @@
   .tags { display: flex; gap: 12px; align-items: baseline; font: 400 13px/1.4 var(--rc-sans); }
   .path { color: var(--rc-ink); overflow-wrap: anywhere; }
   .tags .label { flex: none; width: 76px; color: var(--rc-muted); }
+  .inherited { margin: 0; font: 400 13px/1.5 var(--rc-sans); color: var(--rc-ink); overflow-wrap: anywhere; }
   .prose { font: 400 12px/1.5 var(--rc-sans); color: var(--rc-muted); margin: 12px 0 0; }
   .prose.faint { color: var(--rc-faint); }
   .manage, .share { padding-top: 12px; border-top: 1px solid var(--rc-divider); }

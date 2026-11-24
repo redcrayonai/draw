@@ -151,3 +151,37 @@ export function audienceNames(keys: string[], members: MyWorkspaceMember[], team
 export const canAddTo = (folder: MyFolder | undefined, workspaceRole: string): boolean =>
   workspaceRole !== '' && workspaceRole !== 'guest' && (!folder || folder.role === 'editor' || folder.role === 'manager');
 
+
+const RANK: Record<string, number> = { viewer: 1, editor: 2, manager: 3 };
+const VERB: Record<string, string> = { viewer: 'view', editor: 'edit', manager: 'manage' };
+/** True when the folder itself (not the folders above it) grants anyone access. */
+export const grantsOn = (f: MyFolder, grants: FolderGrant[], teamGrants: FolderTeamGrant[]) =>
+  f.defaultRole !== 'none' || grants.some(g => g.folderId === f.id) || teamGrants.some(g => g.folderId === f.id);
+
+/** Owners and admins manage every folder anyway, so a grant to one (a folder's creator gets one) shares nothing. */
+export function withoutAdmins(grants: FolderGrant[], members: MyWorkspaceMember[]): FolderGrant[] {
+  const admins = new Set(members.filter(m => m.role === 'owner' || m.role === 'admin').map(m => m.member.toHexString()));
+  return grants.filter(g => !admins.has(g.member.toHexString()));
+}
+
+/** What a folder and every folder above it share, strongest role per audience, named by the nearest folder that grants. */
+export function sharedThrough(folders: MyFolder[], folderId: bigint, allGrants: FolderGrant[], teamGrants: FolderTeamGrant[], teams: WorkspaceTeam[], workspaceName: string, members: MyWorkspaceMember[] = []): { folder: MyFolder; text: string } | null {
+  const grants = withoutAdmins(allGrants, members);
+  const chain = folderPath(folders, folderId);
+  const via = chain.findLast(f => grantsOn(f, grants, teamGrants));
+  if (!via) return null;
+  const ids = new Set(chain.map(f => f.id));
+  const strongest = (into: Map<string, string>, key: string, role: string) => { if ((RANK[role] ?? 0) > (RANK[into.get(key) ?? ''] ?? 0)) into.set(key, role); };
+  const everyone = new Map<string, string>(), byTeam = new Map<string, string>(), byPerson = new Map<string, string>();
+  for (const f of chain) strongest(everyone, '', f.defaultRole);
+  for (const g of teamGrants) if (ids.has(g.folderId)) strongest(byTeam, g.teamId.toString(), g.role);
+  for (const g of grants) if (ids.has(g.folderId)) strongest(byPerson, g.member.toHexString(), g.role);
+  const teamLabel = (id: string) => { const t = teams.find(t => t.id.toString() === id); return t ? `${t.name} team` : `team ${id}`; };
+  const people = ['manager', 'editor', 'viewer'].map(role => [role, [...byPerson.values()].filter(r => r === role).length] as const).filter(([, n]) => n > 0);
+  const phrases = [
+    ...[...everyone.values()].map(role => `everyone in ${workspaceName} can ${VERB[role]}`),
+    ...[...byTeam].map(([id, role]) => `${teamLabel(id)} can ${VERB[role]}`).sort((a, b) => a.localeCompare(b)),
+    ...people.map(([role, n]) => `${n} ${n === 1 ? 'person' : 'people'} can ${VERB[role]}`),
+  ];
+  return { folder: via, text: phrases.join(' · ') };
+}

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/svelte';
+import { render, screen, fireEvent, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import type { Writable } from 'svelte/store';
 
@@ -39,12 +39,12 @@ import Page from './+page.svelte';
 import * as stdb from '$lib/stdb';
 import type { StdbState } from '$lib/stdb';
 import { session } from '$lib/session';
-import { myWorkspaces, boardPermissions, resetWorkspaces } from '$lib/workspaces';
+import { myWorkspaces, boardPermissions, resetWorkspaces, workspaceTeams, workspaceMembers } from '$lib/workspaces';
 import type { AgentGrantRow, AgentLinkRow, MyBoard } from '$lib/boards';
 import type { ActivityResult } from '$lib/activity';
 import { DEMO, activityEvent, agentGrantRow, agentLink, myBoard, slugOf } from '$lib/test-rows';
 import { Timestamp, type Identity } from 'spacetimedb';
-import { boardTags, folderTags, myFolders, boardFolders, resetFolders } from '$lib/folders';
+import { boardTags, folderTags, myFolders, boardFolders, resetFolders, folderTeamGrants, folderGrants } from '$lib/folders';
 
 const boards = stdb.myBoards as unknown as Writable<MyBoard[]>;
 const state = stdb.stdbState as unknown as Writable<StdbState>;
@@ -651,8 +651,36 @@ describe('folders on the dashboard', () => {
     h.url = new URL('http://localhost/dashboard?workspace=1&folder=2');
     render(Page);
     expect(screen.queryByRole('button', { name: /^new/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'folder actions' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'rename' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Add tag' })).toBeNull();
+  });
+
+  it('lets anyone who sees a folder open its share dialog, and says what the folder chain shares', async () => {
+    seed('viewer');
+    folderTeamGrants.set([{ id: 1n, folderId: 1n, teamId: 5n, role: 'editor' }]);
+    workspaceTeams.set([{ id: 5n, workspaceId: 1n, name: 'Platform' }]);
+    h.url = new URL('http://localhost/dashboard?workspace=1&folder=2');
+    render(Page);
+    expect(screen.getByText('Shared through Payments: Platform team can edit')).toBeInTheDocument();
+    // a folder viewer gets a menu with only "share folder" in it when the header is narrow
+    await fireEvent.click(screen.getByRole('button', { name: 'folder actions' }));
+    expect(screen.getAllByRole('button', { name: 'share folder' })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'rename' })).toBeNull();
+    const share = screen.getAllByRole('button', { name: 'share folder' })[0];
+    share.focus();
+    await fireEvent.click(share);
+    const dialog = screen.getByRole('dialog', { name: 'Share Checkout' });
+    expect(within(dialog).queryAllByRole('combobox')).toEqual([]);
+    await fireEvent.keyDown(within(dialog).getByRole('button', { name: 'close' }), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(share).toHaveFocus();
+  });
+
+  it('says nothing about sharing when the folder chain grants nothing', () => {
+    seed();
+    h.url = new URL('http://localhost/dashboard?workspace=1&folder=2');
+    render(Page);
+    expect(screen.queryByText(/Shared through/)).toBeNull();
   });
 
   it('renames, tags and deletes a folder through its reducers', async () => {
@@ -713,6 +741,20 @@ describe('folders on the dashboard', () => {
     expect(screen.getByRole('link', { name: 'add-3ds' }).closest('article')).toHaveTextContent('add-3ds · draft');
     expect(tile('lone-branch')).toBeInTheDocument();
     expect(screen.getByText('5 boards')).toBeInTheDocument();
+  });
+
+  it('names no owner or admin among who gains or loses access: they keep every board', async () => {
+    seed();
+    const { Identity } = await import('spacetimedb');
+    const owner = new Identity('aa'.repeat(32)), bob = new Identity('bb'.repeat(32));
+    workspaceMembers.set([{ id: 1n, workspaceId: 1n, member: owner, role: 'owner', name: 'Olive' }, { id: 2n, workspaceId: 1n, member: bob, role: 'member', name: 'Bob' }]);
+    folderGrants.set([{ id: 1n, folderId: 1n, member: owner, role: 'manager' }, { id: 2n, folderId: 1n, member: bob, role: 'viewer' }]);
+    h.url = new URL('http://localhost/dashboard?workspace=1');
+    render(Page);
+    await fireEvent.click(screen.getByRole('button', { name: 'Details for orphan' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'move to folder' }));
+    await fireEvent.click(screen.getByRole('radio', { name: 'Payments' }));
+    expect(screen.getByText('Gains access: Bob')).toBeInTheDocument();
   });
 
   it('moves a board to a folder from the inspector, naming who gains access', async () => {

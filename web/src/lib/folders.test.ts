@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { get } from 'svelte/store';
 import { Identity } from 'spacetimedb';
-import { attachFolders, resetFolders, myFolders, folderTree, folderPath, boardsIn, tagHue, tagCounts, audienceChange, folderCounts, withBranches, audienceNames, canAddTo } from './folders';
+import { attachFolders, resetFolders, myFolders, folderTree, folderPath, boardsIn, tagHue, tagCounts, audienceChange, folderCounts, withBranches, audienceNames, canAddTo, sharedThrough } from './folders';
 import { myBoard } from './test-rows';
 
 const folder = (id: bigint, parentId: bigint, name: string, defaultRole = 'none') => ({ id, workspaceId: 1n, parentId, name, defaultRole, role: 'manager' });
@@ -81,5 +81,22 @@ describe('folders', () => {
     expect([canAddTo(undefined, 'member'), canAddTo(undefined, 'guest'), canAddTo(undefined, '')]).toEqual([true, false, false]);
     expect(['manager', 'editor', 'viewer', ''].map(r => canAddTo(f(r), 'member'))).toEqual([true, true, false, false]);
     expect(canAddTo(f('editor'), 'guest')).toBe(false);
+  });
+  it('sums up what a folder chain grants, strongest role per audience, naming the nearest folder that grants', () => {
+    const alice = Identity.fromString('aa'.repeat(32)), bob = Identity.fromString('bb'.repeat(32)), carol = Identity.fromString('cc'.repeat(32));
+    const fs = [folder(1n, 0n, 'Payments'), folder(2n, 1n, 'Checkout'), folder(3n, 2n, 'Refunds'), folder(4n, 0n, 'Quiet')];
+    const grants = [{ id: 1n, folderId: 1n, member: alice, role: 'viewer' }, { id: 2n, folderId: 1n, member: bob, role: 'viewer' }, { id: 3n, folderId: 2n, member: alice, role: 'editor' }, { id: 4n, folderId: 2n, member: carol, role: 'editor' }];
+    const teamGrants = [{ id: 1n, folderId: 1n, teamId: 5n, role: 'editor' }, { id: 2n, folderId: 2n, teamId: 5n, role: 'viewer' }, { id: 3n, folderId: 1n, teamId: 6n, role: 'manager' }];
+    const teams = [{ id: 5n, workspaceId: 1n, name: 'Platform' }];
+    expect(sharedThrough(fs, 1n, grants.slice(0, 2), teamGrants.slice(0, 1), teams, 'Acme')).toEqual({ folder: fs[0], text: 'Platform team can edit · 2 people can view' });
+    // Refunds carries nothing: Checkout is the nearest folder that grants; alice counts once, at her strongest
+    expect(sharedThrough(fs, 3n, grants, teamGrants, teams, 'Acme')).toEqual({ folder: fs[1], text: 'Platform team can edit · team 6 can manage · 2 people can edit · 1 person can view' });
+    expect(sharedThrough([folder(1n, 0n, 'Payments', 'viewer'), folder(2n, 1n, 'Checkout', 'editor')], 2n, [], [], teams, 'Acme')).toEqual({ folder: expect.objectContaining({ id: 2n }), text: 'everyone in Acme can edit' });
+    expect(sharedThrough(fs, 4n, grants, teamGrants, teams, 'Acme')).toBeNull();
+    expect(sharedThrough(fs, 0n, grants, teamGrants, teams, 'Acme')).toBeNull();
+    // an owner's or admin's grant (the creator's, say) shares nothing they do not already manage
+    const owner = [{ id: 1n, workspaceId: 1n, member: alice, role: 'owner', name: 'Alice' }, { id: 2n, workspaceId: 1n, member: bob, role: 'admin', name: 'Bob' }];
+    expect(sharedThrough(fs, 1n, grants.slice(0, 2), [], teams, 'Acme', owner)).toBeNull();
+    expect(sharedThrough(fs, 2n, grants, [], teams, 'Acme', owner)).toEqual({ folder: fs[1], text: '1 person can edit' });
   });
 });

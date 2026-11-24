@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
 import * as account from '$lib/session';
-import { Timestamp } from 'spacetimedb';
+import { Identity, Timestamp } from 'spacetimedb';
+import { folderGrants, folderTeamGrants, resetFolders } from '$lib/folders';
+import { workspaceTeams, resetWorkspaces } from '$lib/workspaces';
 
 vi.mock('$lib/config', () => ({
   config: { spacetimeUri: 'ws://127.0.0.1:3100', spacetimeDb: 'redcrayon-test', canvasUrl: 'http://localhost:5173' },
@@ -332,5 +334,17 @@ describe('BoardCard folder row', () => {
     unmount();
     render(BoardCard, { props: { ...base, permission: perm(true), version: { boardId: 1n, historyId: 0n, index: 0, assertionMode: 'intent', baseBoardId: 9n, ref: '', sha: '', status: 'draft' } } });
     expect(screen.queryByRole('button', { name: 'move to folder' })).toBeNull();
+  });
+  it('says who else reaches the board through its folders, and nothing when they grant nothing', () => {
+    const { unmount } = render(BoardCard, { props: { ...base, permission: perm(true) } });
+    expect(screen.queryByText(/shared through folder/)).toBeNull();
+    unmount();
+    workspaceTeams.set([{ id: 5n, workspaceId: 4n, name: 'Platform' }]);
+    folderTeamGrants.set([{ id: 1n, folderId: 1n, teamId: 5n, role: 'editor' }]);
+    folderGrants.set([{ id: 1n, folderId: 1n, member: new Identity('bb'.repeat(32)), role: 'viewer' }, { id: 2n, folderId: 1n, member: new Identity('cc'.repeat(32)), role: 'viewer' }]);
+    render(BoardCard, { props: { ...base, permission: perm(false) } });
+    expect(screen.getByText('Also shared through folder Payments: Platform team can edit · 2 people can view')).toBeInTheDocument();
+    resetFolders();
+    resetWorkspaces();
   });
 });
