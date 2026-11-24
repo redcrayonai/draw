@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { get } from 'svelte/store';
 import { Identity } from 'spacetimedb';
-import { attachFolders, resetFolders, myFolders, folderTree, folderPath, boardsIn, tagHue, tagCounts, audienceChange } from './folders';
+import { attachFolders, resetFolders, myFolders, folderTree, folderPath, boardsIn, tagHue, tagCounts, audienceChange, folderCounts, withBranches, audienceNames, canAddTo } from './folders';
 import { myBoard } from './test-rows';
 
 const folder = (id: bigint, parentId: bigint, name: string, defaultRole = 'none') => ({ id, workspaceId: 1n, parentId, name, defaultRole, role: 'manager' });
@@ -54,5 +54,32 @@ describe('folders', () => {
   it('attachFolders does nothing when the server has no folder views', () => {
     expect(() => attachFolders({ db: {} } as never, () => false)).not.toThrow();
     expect(get(myFolders)).toEqual([]);
+  });
+  it('counts the boards in a folder and every folder below it', () => {
+    const fs = [folder(1n, 0n, 'pay'), folder(2n, 1n, 'checkout'), folder(3n, 0n, 'other')];
+    const boards = [1n, 2n, 3n, 4n].map(boardId => myBoard({ boardId }));
+    const counts = folderCounts(boards, new Map([[1n, 1n], [2n, 2n], [3n, 2n], [4n, 9n]]), new Set([1n, 2n, 3n]), fs);
+    expect([counts.get(1n), counts.get(2n), counts.get(3n) ?? 0]).toEqual([3, 2, 0]);
+  });
+  it('puts a branch on its base tile when the base is listed, and keeps it a tile otherwise', () => {
+    const boards = [1n, 2n, 3n].map(boardId => myBoard({ boardId }));
+    const v = (boardId: bigint, baseBoardId: bigint, status: string) => ({ boardId, historyId: 0n, index: 0, assertionMode: 'intent', baseBoardId, ref: '', sha: '', status });
+    const versions = new Map([[2n, v(2n, 1n, 'draft')], [3n, v(3n, 8n, 'in review')]]);
+    const { tiles, branches } = withBranches(boards, versions);
+    expect(tiles.map(b => b.boardId)).toEqual([1n, 3n]);
+    expect(branches.get(1n)?.map(l => [l.board.boardId, l.status])).toEqual([[2n, 'draft']]);
+  });
+  it('turns audience keys into names', () => {
+    const alice = Identity.fromString('aa'.repeat(32)), bob = Identity.fromString('bb'.repeat(32));
+    const members = [{ id: 1n, workspaceId: 1n, member: alice, role: 'member', name: 'Alice' }, { id: 2n, workspaceId: 1n, member: bob, role: 'member', name: '' }];
+    const teams = [{ id: 5n, workspaceId: 1n, name: 'Platform' }];
+    expect(audienceNames(['everyone', `member:${alice.toHexString()}`, `member:${bob.toHexString()}`, 'team:5'], members, teams, 'Acme'))
+      .toEqual(['everyone in Acme', 'Alice', `Member ${bob.toHexString().slice(-8)}`, 'Platform']);
+  });
+  it('lets a full member add at the top level and a folder editor inside it', () => {
+    const f = (role: string) => ({ ...folder(1n, 0n, 'x'), role });
+    expect([canAddTo(undefined, 'member'), canAddTo(undefined, 'guest'), canAddTo(undefined, '')]).toEqual([true, false, false]);
+    expect(['manager', 'editor', 'viewer', ''].map(r => canAddTo(f(r), 'member'))).toEqual([true, true, false, false]);
+    expect(canAddTo(f('editor'), 'guest')).toBe(false);
   });
 });

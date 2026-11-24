@@ -1,0 +1,179 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import { appHref } from '$lib/boards';
+  import { canAddTo, type MyFolder } from '$lib/folders';
+  import type { Workspace } from '$lib/workspaces';
+  import TagEditor from './TagEditor.svelte';
+  import Button from './Button.svelte';
+  let { workspace, path, count, tools, canBoard, canFolder, disabled = false, onnewboard, oncreatefolder, tags = [], suggestions = [], onrename, ondelete, ontags }: {
+    /** the workspace the page shows; none on All boards */
+    workspace?: Workspace;
+    /** the shown folder's path, root first; [] at a top level */
+    path: MyFolder[];
+    count: string;
+    /** search and sort */
+    tools: Snippet;
+    canBoard: boolean;
+    canFolder: boolean;
+    disabled?: boolean;
+    onnewboard: () => void;
+    /** each rejects with the reducer's sentence */
+    oncreatefolder: (name: string) => Promise<void>;
+    tags?: string[];
+    suggestions?: string[];
+    onrename: (name: string) => Promise<void>;
+    ondelete: () => Promise<void>;
+    ontags: (tags: string[]) => Promise<void>;
+  } = $props();
+  const folder = $derived(path.at(-1));
+  // the module's rules: rename and tag need folder editor, delete needs folder manager
+  const canEdit = $derived(!!folder && canAddTo(folder, workspace?.role ?? ''));
+  const canDelete = $derived(folder?.role === 'manager');
+  const folderHref = (id?: bigint) => appHref(`/dashboard?workspace=${workspace?.id}${id ? `&folder=${id}` : ''}`);
+
+  let open = $state<'new' | 'folder' | null>(null);
+  let form = $state<'folder' | 'rename' | 'delete' | null>(null);
+  let text = $state('');
+  let busy = $state(false);
+  let error = $state('');
+  let input = $state<HTMLInputElement>();
+  $effect(() => input?.focus());
+  const ready = $derived(form === 'delete' ? text === folder?.name : !!text.trim() && !(form === 'rename' && text.trim() === folder?.name));
+
+  function start(next: typeof form) {
+    if (busy) return;
+    text = next === 'rename' ? folder?.name ?? '' : '';
+    error = '';
+    form = next;
+  }
+
+  async function submit(e: SubmitEvent) {
+    e.preventDefault();
+    if (busy || disabled || !ready) return;
+    busy = true;
+    error = '';
+    try {
+      if (form === 'folder') await oncreatefolder(text.trim());
+      else if (form === 'rename') await onrename(text.trim());
+      else await ondelete();
+      form = null;
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err); // the reducer's sentence, verbatim
+    } finally {
+      busy = false;
+    }
+  }
+
+  function menuKey(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !open) return;
+    e.stopPropagation(); // Escape closes this menu, not the inspector
+    open = null;
+    (e.currentTarget as HTMLElement).closest('.menu')?.querySelector('button')?.focus();
+  }
+</script>
+
+<svelte:window onclick={(e) => { if (open && !(e.target as Element).closest?.('.menu')) open = null; }} />
+
+{#snippet menu(key: 'new' | 'folder', label: string, items: [string, () => void][])}
+  <div class="menu">
+    <Button variant={key === 'new' ? 'primary' : 'secondary'} {disabled} aria-expanded={open === key} onkeydown={menuKey} onclick={() => (open = open === key ? null : key)}>{label}<span class="caret" aria-hidden="true">▾</span></Button>
+    {#if open === key}
+      <div class="pop">
+        {#each items as [item, run] (item)}<button type="button" onkeydown={menuKey} onclick={() => { open = null; run(); }}>{item}</button>{/each}
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
+<header class="header">
+  <div class="bar">
+  <div class="title" class:stacked={!!folder}>
+    {#if folder && workspace}
+      <h1 class="path"><a class="crumb" href={folderHref()}>{workspace.name}</a>{#each path.slice(0, -1) as f (f.id)}{' '}<span class="sep" aria-hidden="true">/</span>{' '}<a class="crumb" href={folderHref(f.id)}>{f.name}</a>{/each}{' '}<span class="sep" aria-hidden="true">/</span>{' '}<span class="here" aria-current="page">{folder.name}</span></h1>
+    {:else}
+      <h1>Boards</h1>
+    {/if}
+    <span class="count num">{count}</span>
+  </div>
+  <div class="tools">
+    {@render tools()}
+    {#if canEdit || canDelete}
+      {@render menu('folder', 'folder actions', [...(canEdit ? [['rename', () => start('rename')]] : []), ...(canDelete ? [['delete', () => start('delete')]] : [])] as [string, () => void][])}
+    {/if}
+    {#if canFolder}
+      {@render menu('new', 'new', [...(canBoard ? [['board', onnewboard]] : []), ['folder', () => start('folder')]] as [string, () => void][])}
+    {:else if canBoard}
+      <Button variant="primary" {disabled} onclick={onnewboard}>new board</Button>
+    {/if}
+  </div>
+  </div>
+</header>
+
+{#if form}
+  <form class="dialog" aria-label={form === 'folder' ? 'New folder' : `${form === 'rename' ? 'Rename' : 'Delete'} ${folder?.name}`} onsubmit={submit}>
+    {#if form === 'delete'}
+      <p class="prose">Delete the folder “{folder?.name}”? Its boards and folders move up to {path.at(-2)?.name ?? `the top level of ${workspace?.name}`}. No board is deleted. Access given through this folder ends.</p>
+      <label class="field"><span>Folder name to confirm deletion</span><input bind:this={input} bind:value={text} placeholder={folder?.name} disabled={busy} onkeydown={(e) => e.key === 'Escape' && (form = null)} /></label>
+    {:else}
+      <label class="field"><span>Folder name</span><input bind:this={input} bind:value={text} disabled={busy} onkeydown={(e) => e.key === 'Escape' && (form = null)} /></label>
+    {/if}
+    <div class="row">
+      <Button type="button" disabled={busy} onclick={() => (form = null)}>cancel</Button>
+      <Button variant="primary" type="submit" disabled={busy || disabled || !ready}>{form === 'folder' ? 'create folder' : form === 'rename' ? 'save name' : 'delete folder'}</Button>
+    </div>
+    {#if error}<p class="alert" role="alert">{error}</p>{/if}
+  </form>
+{/if}
+
+{#if folder && (tags.length || canEdit)}
+  <div class="strip" role="group" aria-label="Folder tags">
+    <TagEditor {tags} {suggestions} disabled={disabled || !canEdit} onchange={ontags} />
+  </div>
+{/if}
+
+<style>
+  /* One row while it fits: the path gives way first, then the search box. A narrow content
+     column (container query: the inspector takes width too) puts the tools on a row of their own. */
+  .header { container-type: inline-size; margin-bottom: 16px; }
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; }
+  .title { display: flex; align-items: baseline; gap: 12px; flex: 1 1 260px; min-width: 0; }
+  /* in a folder the count sits under the path, so the path keeps the row's width */
+  .title.stacked { flex-direction: column; align-items: stretch; gap: 4px; }
+  h1 { font: 600 22px/1.2 var(--rc-sans); letter-spacing: -0.01em; color: var(--rc-ink); margin: 0; }
+  .path { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+  /* parents give way first (the large shrink factor), the folder's own name last */
+  .crumb { flex: 0 1000 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--rc-muted); text-decoration: none; }
+  .crumb:hover { color: var(--rc-ink); text-decoration: underline; }
+  .sep { flex: none; font-weight: 400; color: var(--rc-faint); }
+  .here { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
+  .count { flex: none; font: 400 13px/1.2 var(--rc-sans); color: var(--rc-muted); }
+  .tools { display: flex; align-items: center; gap: 8px 12px; flex: 0 1 auto; min-width: 0; }
+  .tools :global(.wrap) { flex: 0 1 220px; min-width: 140px; }
+  @container (max-width: 760px) {
+    .bar { flex-wrap: wrap; }
+    .title { flex-basis: 100%; }
+    .tools { flex-wrap: wrap; }
+  }
+  .menu { position: relative; }
+  .caret { font-size: 9px; color: var(--rc-muted); }
+  .pop { position: absolute; z-index: 10; top: calc(100% + 4px); right: 0; display: flex; flex-direction: column; min-width: 140px; padding: 4px;
+    border: 1px solid var(--rc-border); border-radius: var(--rc-r-md); background: var(--rc-card); box-shadow: var(--rc-shadow); }
+  .pop button { min-height: 30px; padding: 0 10px; border: 0; border-radius: var(--rc-r-sm); background: transparent; text-align: left;
+    font: 500 13px/1 var(--rc-sans); color: var(--rc-ink); cursor: pointer; }
+  .pop button:hover { background: var(--rc-hover); }
+  .dialog { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; border: 1px solid var(--rc-border);
+    border-radius: var(--rc-r-lg); background: var(--rc-card); padding: 20px; margin-bottom: 20px; }
+  .prose { flex-basis: 100%; margin: 0; font: 400 13px/1.5 var(--rc-sans); color: var(--rc-ink); }
+  .field { display: flex; flex-direction: column; gap: 6px; flex: 1 1 260px; min-width: min(260px, 100%); font: 500 12px/1 var(--rc-sans); color: var(--rc-muted); }
+  input { height: 36px; border: 1px solid var(--rc-border); border-radius: var(--rc-r-md); background: var(--rc-raised);
+    padding: 0 12px; font: 400 13px/1 var(--rc-sans); color: var(--rc-ink); }
+  .row { display: flex; gap: 8px; }
+  .row :global(.btn) { min-height: 36px; }
+  .alert { flex-basis: 100%; }
+  .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 16px; }
+  @media (max-width: 600px) {
+    .tools { width: 100%; }
+    .tools :global(.wrap) { flex: 1 1 100%; }
+    .dialog { flex-direction: column; align-items: stretch; }
+  }
+</style>

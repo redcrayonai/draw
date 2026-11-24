@@ -3,7 +3,8 @@
   import type { ArchitectureVersion } from '$lib/history';
   import { ago, canvasHref, cardState, isEpoch, plural, type MyBoard } from '$lib/boards';
   import TagPill from './TagPill.svelte';
-  let { board, slug = '', version, selected = false, highlight = false, tags = [], onselect }: {
+  import type { BranchLine } from '$lib/folders';
+  let { board, slug = '', version, selected = false, highlight = false, tags = [], branches = [], slugOf = () => undefined, onselect }: {
     board: MyBoard;
     /** the board's #b= link id; no link until it arrives */
     slug?: string;
@@ -11,6 +12,9 @@
     selected?: boolean;
     highlight?: boolean;
     tags?: string[];
+    /** branches of this board shown on its tile instead of their own */
+    branches?: BranchLine[];
+    slugOf?: (boardId: bigint) => string | undefined;
     onselect: () => void;
   } = $props();
   const kind = $derived(cardState(board));
@@ -36,6 +40,14 @@
     <a class="name" {href}>{board.name}</a>
     {#if !isEpoch(board.updatedAt)}<span class="when num">{ago(board.updatedAt.toDate())}</span>{/if}
     <span class="stats num">{kind === 'session' && board.sessionCheckpoint ? `checkpoint ${board.sessionCheckpoint} · ` : ''}{!board.statsReady ? 'counts pending' : empty ? 'empty board' : `${plural(board.shownNodes, 'node')} · ${plural(board.shownEdges, 'edge')}`}</span>
+    {#if branches.length}
+      <ul class="branches">
+        {#each branches as line (line.board.boardId)}
+          {@const s = slugOf(line.board.boardId)}
+          <li><span aria-hidden="true">⑂</span><span class="sr-only">branch</span> <a href={s ? authenticatedHref(canvasHref(s)) : undefined}>{line.board.name}</a> · {line.status}</li>
+        {/each}
+      </ul>
+    {/if}
     {#if tags.length}<div class="tags">{#each tags as tag (tag)}<TagPill {tag} />{/each}</div>{/if}
   </div>
 </article>
@@ -57,6 +69,10 @@
   .name { font: 600 13px/1.3 var(--rc-sans); color: var(--rc-ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name:hover { text-decoration: underline; }
   .when { font: 400 12px/1.3 var(--rc-sans); color: var(--rc-faint); }
+  .branches { grid-column: 1 / -1; list-style: none; margin: 0; padding: 0; font: 400 12px/1.5 var(--rc-sans); color: var(--rc-muted); }
+  .branches li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .branches a { color: var(--rc-muted); text-decoration: none; }
+  .branches a:hover { color: var(--rc-ink); text-decoration: underline; }
   .tags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .stats { grid-column: 1 / -1; font: 400 12px/1.3 var(--rc-sans); color: var(--rc-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

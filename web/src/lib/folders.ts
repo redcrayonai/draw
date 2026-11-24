@@ -1,5 +1,7 @@
 import { writable } from 'svelte/store';
-import type { MyFolder, MyBoardFolder, FolderGrant, FolderTeamGrant, BoardTag, FolderTag, MyBoard } from '../module_bindings/types';
+import type { MyFolder, MyBoardFolder, FolderGrant, FolderTeamGrant, BoardTag, FolderTag, MyBoard, MyWorkspaceMember, WorkspaceTeam } from '../module_bindings/types';
+import type { ArchitectureVersion } from './history';
+import { memberLabel } from './workspaces';
 export type { MyFolder, FolderGrant, FolderTeamGrant };
 
 export const myFolders = writable<MyFolder[]>([]);
@@ -76,7 +78,7 @@ export function folderPath(folders: MyFolder[], folderId: bigint): MyFolder[] {
 }
 
 /** A placement in a folder not (yet) visible counts as top level, so a board is never lost. */
-const placedIn = (placement: Map<bigint, bigint>, visible: ReadonlySet<bigint>, boardId: bigint) => {
+export const placedIn = (placement: Map<bigint, bigint>, visible: ReadonlySet<bigint>, boardId: bigint) => {
   const id = placement.get(boardId) ?? 0n;
   return visible.has(id) ? id : 0n;
 };
@@ -110,3 +112,42 @@ export function audienceChange(from: bigint, to: bigint, folders: MyFolder[], gr
   const a = reach(from), b = reach(to);
   return { gains: [...b].filter(k => !a.has(k)).sort(), loses: [...a].filter(k => !b.has(k)).sort() };
 }
+
+/** Boards in each folder and every folder below it, placed as boardsIn places them. */
+export function folderCounts(boards: MyBoard[], placement: Map<bigint, bigint>, visible: ReadonlySet<bigint>, folders: MyFolder[]): Map<bigint, number> {
+  const counts = new Map<bigint, number>();
+  for (const b of boards) for (const f of folderPath(folders, placedIn(placement, visible, b.boardId))) counts.set(f.id, (counts.get(f.id) ?? 0) + 1);
+  return counts;
+}
+
+export type BranchLine = { board: MyBoard; status: string };
+const baseOf = (v: ArchitectureVersion | undefined) => (v?.assertionMode === 'intent' && v.baseBoardId ? v.baseBoardId : 0n);
+
+/** A branch whose base is in the list rides on the base's tile; one whose base is not shown keeps its own. */
+export function withBranches(boards: MyBoard[], versions: Map<bigint, ArchitectureVersion>): { tiles: MyBoard[]; branches: Map<bigint, BranchLine[]> } {
+  const listed = new Set(boards.map(b => b.boardId));
+  const branches = new Map<bigint, BranchLine[]>();
+  const tiles = boards.filter(b => {
+    const v = versions.get(b.boardId), base = baseOf(v);
+    if (!listed.has(base)) return true;
+    branches.set(base, [...(branches.get(base) ?? []), { board: b, status: v!.status }]);
+    return false;
+  });
+  return { tiles, branches };
+}
+
+/** audienceChange keys as people read them. */
+export function audienceNames(keys: string[], members: MyWorkspaceMember[], teams: WorkspaceTeam[], workspaceName: string): string[] {
+  return keys.map(key => {
+    if (key === 'everyone') return `everyone in ${workspaceName}`;
+    const [kind, id] = key.split(':');
+    if (kind === 'team') return teams.find(t => t.id.toString() === id)?.name ?? `team ${id}`;
+    const m = members.find(m => m.member.toHexString() === id);
+    return m ? memberLabel(m) : `Member ${id.slice(-8)}`;
+  });
+}
+
+/** Mirrors the module: a full member adds at the top level, a folder editor or manager inside a folder. */
+export const canAddTo = (folder: MyFolder | undefined, workspaceRole: string): boolean =>
+  workspaceRole !== '' && workspaceRole !== 'guest' && (!folder || folder.role === 'editor' || folder.role === 'manager');
+

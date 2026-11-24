@@ -7,9 +7,11 @@
   import BoardWorkspaceAccess from './BoardWorkspaceAccess.svelte';
   import { WEB_PARTS } from '$lib/plugin-mounts';
   import TagEditor from './TagEditor.svelte';
+  import MoveToFolderDialog from './MoveToFolderDialog.svelte';
+  import { folderPath, type MyFolder } from '$lib/folders';
   import Badge from './Badge.svelte';
   import Button from './Button.svelte';
-  let { board, permission, workspaces = [], slug = '', teams = [], onclose, onshare, onlink, onrename, ondelete, version, disabled = false, agents = [], granted = [], onagent, tags = [], suggestions = [], ontags }: {
+  let { board, permission, workspaces = [], slug = '', teams = [], onclose, onshare, onlink, onrename, ondelete, version, disabled = false, agents = [], granted = [], onagent, tags = [], suggestions = [], ontags, folders = [], folderId = 0n, change, onmove, root = true }: {
     board: MyBoard;
     permission?: BoardPermission;
     workspaces?: Workspace[];
@@ -37,7 +39,19 @@
     suggestions?: string[];
     /** rejects with the reducer's sentence */
     ontags?: (tags: string[]) => Promise<void>;
+    /** the folders of the board's workspace */
+    folders?: MyFolder[];
+    /** where the board is filed; 0n = the workspace root */
+    folderId?: bigint;
+    change?: (to: bigint) => { gains: string[]; loses: string[] };
+    /** rejects with the reducer's sentence; no Folder row without it */
+    onmove?: (to: bigint) => Promise<void>;
+    /** false for a workspace guest, who cannot file at the root */
+    root?: boolean;
   } = $props();
+  // a branch follows its base board, so it is never moved on its own
+  const branch = $derived(version?.assertionMode === 'intent' && !!version.baseBoardId);
+  let moving = $state(false);
   const manager = $derived(permission?.canManage ?? board.access === 'owner');
   const native = $derived(permission?.workspaceId !== undefined && permission.workspaceId !== 0n);
   const workspace = $derived(workspaces.find(workspace => workspace.id === permission?.workspaceId));
@@ -144,6 +158,20 @@
     {#if kind === 'session'}<dt>Session</dt><dd>{board.sessionCheckpoint ? `checkpoint ${board.sessionCheckpoint}` : 'no checkpoint yet'}{isEpoch(board.sessionUpdatedAt) ? '' : ` · ${ago(board.sessionUpdatedAt.toDate())}`}</dd>{/if}
     {#if version && !intent}<dt>Version</dt><dd>{version.ref} · {version.sha.slice(0, 7)}</dd>{/if}
   </dl>
+
+  {#if native && onmove}
+    <div class="tags">
+      <span class="label">Folder</span>
+      <span class="path">{folderId ? folderPath(folders, folderId).map(f => f.name).join(' / ') : 'Workspace root'}</span>
+    </div>
+    {#if manager && !branch}
+      {#if moving}
+        <MoveToFolderDialog {board} {folders} current={folderId} change={change ?? (() => ({ gains: [], loses: [] }))} {onmove} {root} onclose={() => (moving = false)} />
+      {:else}
+        <div><Button {disabled} onclick={() => (moving = true)}>move to folder</Button></div>
+      {/if}
+    {/if}
+  {/if}
 
   {#if ontags && (tags.length > 0 || permission?.canEdit)}
     <div class="tags"><span class="label">Tags</span><TagEditor {tags} {suggestions} disabled={disabled || !permission?.canEdit} onchange={ontags} /></div>
@@ -264,6 +292,7 @@
   .facts dt { color: var(--rc-muted); }
   .facts dd { margin: 0; color: var(--rc-ink); overflow-wrap: anywhere; }
   .tags { display: flex; gap: 12px; align-items: baseline; font: 400 13px/1.4 var(--rc-sans); }
+  .path { color: var(--rc-ink); overflow-wrap: anywhere; }
   .tags .label { flex: none; width: 76px; color: var(--rc-muted); }
   .prose { font: 400 12px/1.5 var(--rc-sans); color: var(--rc-muted); margin: 12px 0 0; }
   .prose.faint { color: var(--rc-faint); }

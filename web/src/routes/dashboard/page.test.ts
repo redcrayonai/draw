@@ -42,7 +42,7 @@ import type { AgentGrantRow, AgentLinkRow, MyBoard } from '$lib/boards';
 import type { ActivityResult } from '$lib/activity';
 import { DEMO, activityEvent, agentGrantRow, agentLink, myBoard, slugOf } from '$lib/test-rows';
 import { Timestamp, type Identity } from 'spacetimedb';
-import { boardTags, resetFolders } from '$lib/folders';
+import { boardTags, folderTags, myFolders, boardFolders, resetFolders } from '$lib/folders';
 
 const boards = stdb.myBoards as unknown as Writable<MyBoard[]>;
 const state = stdb.stdbState as unknown as Writable<StdbState>;
@@ -78,7 +78,7 @@ function creationConnection(run: (args: CreationArgs, publish: (boardId: bigint)
   const conn = {
     db: { myBoardCreations: { iter: () => rows.values(), onInsert: (cb: () => void) => listeners.add(cb), removeOnInsert: (cb: () => void) => listeners.delete(cb) } },
     subscriptionBuilder: () => builder,
-    reducers: { createRequestedBoard },
+    reducers: { createRequestedBoard, createFolderBoard: createRequestedBoard },
   };
   vi.mocked(stdb.getConn).mockReturnValue(conn as never);
   return { createRequestedBoard, publish, unsubscribe, subscribe, listeners, apply: () => applied(), failSubscription: () => subscriptionError() };
@@ -560,3 +560,137 @@ it('filters by native workspace membership without provider organizations', asyn
   await fireEvent.click(screen.getByRole('button', { name: 'Details for payments' }));
   expect(screen.queryByRole('button', { name: 'Rename payments' })).toBeNull();
 });
+
+describe('folders on the dashboard', () => {
+  const perm = (boardId: bigint, canManage = true) => ({ boardId, workspaceId: 1n, role: canManage ? 'manager' : 'viewer', defaultRole: 'none', canEdit: canManage, canManage });
+  const folder = (id: bigint, parentId: bigint, name: string, role = 'manager') => ({ id, workspaceId: 1n, parentId, name, defaultRole: 'none', role });
+  const tile = (name: string) => screen.queryByRole('button', { name: `Details for ${name}` });
+  const seed = (role = 'manager', wsRole = 'owner') => {
+    myWorkspaces.set([{ id: 1n, name: 'Acme Architecture', personal: false, role: wsRole, createdAt: DEMO.updatedAt }]);
+    myFolders.set([folder(1n, 0n, 'Payments'), folder(2n, 1n, 'Checkout', role), folder(3n, 2n, 'Refunds')]);
+    boards.set([
+      myBoard({ boardId: 10n, name: 'checkout-flow' }), myBoard({ boardId: 11n, name: 'add-3ds' }), myBoard({ boardId: 12n, name: 'refund-job' }),
+      myBoard({ boardId: 13n, name: 'ledger' }), myBoard({ boardId: 14n, name: 'orphan' }),
+    ]);
+    boardPermissions.set(new Map([10n, 11n, 12n, 13n, 14n].map(id => [id, perm(id)])));
+    // the module files a branch where its base is; 99 is a folder this person cannot see
+    boardFolders.set(new Map([[10n, 2n], [11n, 2n], [12n, 3n], [13n, 1n], [14n, 99n]]));
+    versions.set([{ boardId: 11n, historyId: 0n, index: 0, assertionMode: 'intent', baseBoardId: 10n, ref: '', sha: '', status: 'draft' }]);
+  };
+
+  it('shows a folder: its path, its subfolders before its boards, and branches on their base tile', () => {
+    seed();
+    h.url = new URL('http://localhost/dashboard?workspace=1&folder=2');
+    const { container } = render(Page);
+    const h1 = screen.getByRole('heading', { level: 1 });
+    expect(h1).toHaveTextContent('Acme Architecture / Payments / Checkout');
+    expect(screen.getByRole('link', { name: 'Acme Architecture' })).toHaveAttribute('href', '/dashboard?workspace=1&db=redcrayon-test');
+    expect(screen.getByRole('link', { name: 'Payments' })).toHaveAttribute('href', '/dashboard?workspace=1&folder=1&db=redcrayon-test');
+    expect(screen.getByText('2 boards · 1 folder')).toBeInTheDocument(); // a branch is a board too, as in every count
+    const gallery = container.querySelector('.gallery')!;
+    expect(gallery.firstElementChild).toHaveTextContent('Refunds');
+    expect(gallery.firstElementChild).toHaveTextContent('folder · 1 board');
+    expect(gallery.firstElementChild).toHaveAttribute('href', '/dashboard?workspace=1&folder=3&db=redcrayon-test');
+    expect(tile('checkout-flow')).toBeInTheDocument();
+    expect([tile('add-3ds'), tile('refund-job'), tile('ledger'), tile('orphan')].map(Boolean)).toEqual([false, false, false, false]);
+    const branch = screen.getByRole('link', { name: 'add-3ds' });
+    expect(branch.closest('article')).toHaveTextContent('add-3ds · draft');
+    expect(branch).toHaveAttribute('href', `http://localhost:5173/?db=redcrayon-test#b=${slugOf(11n)}`);
+  });
+
+  it('shows the workspace top level with its folders, and a board whose folder is not visible', () => {
+    seed();
+    h.url = new URL('http://localhost/dashboard?workspace=1');
+    const { container } = render(Page);
+    expect(container.querySelector('.gallery')!.firstElementChild).toHaveTextContent('Payments');
+    expect(screen.getByRole('link', { name: /Payments/ })).toHaveTextContent('folder · 4 boards');
+    expect(tile('orphan')).toBeInTheDocument();
+    expect([tile('checkout-flow'), tile('ledger')].map(Boolean)).toEqual([false, false]);
+  });
+
+  it('falls back to the top level for a folder it cannot show, without an error', () => {
+    seed();
+    h.url = new URL('http://localhost/dashboard?workspace=1&folder=77');
+    render(Page);
+    expect(tile('orphan')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Boards');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps the flat list of every board under All boards', () => {
+    seed();
+    render(Page);
+    for (const name of ['checkout-flow', 'add-3ds', 'refund-job', 'ledger', 'orphan']) expect(tile(name)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Payments/ })).toBeNull();
+  });
+
+  it('creates a subfolder and a board inside the folder from the new menu', async () => {
+    seed();
+    const connection = creationConnection(async (_args, publish) => publish(20n));
+    const createFolder = vi.fn(async () => {});
+    (vi.mocked(stdb.getConn)() as unknown as { reducers: Record<string, unknown> }).reducers.createFolder = createFolder;
+    h.url = new URL('http://localhost/dashboard?workspace=1&folder=2');
+    render(Page);
+    await fireEvent.click(screen.getByRole('button', { name: 'new' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'folder' }));
+    await fireEvent.input(screen.getByLabelText('Folder name'), { target: { value: 'Disputes' } });
+    await fireEvent.submit(screen.getByRole('form', { name: 'New folder' }));
+    expect(createFolder).toHaveBeenCalledWith({ workspaceId: 1n, parentId: 2n, name: 'Disputes' });
+    await fireEvent.click(screen.getByRole('button', { name: 'new' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'board' }));
+    await fireEvent.input(screen.getByLabelText('Name'), { target: { value: 'fraud' } });
+    await fireEvent.submit(screen.getByRole('form', { name: 'New board' }));
+    expect(connection.createRequestedBoard).toHaveBeenCalledWith({ folderId: 2n, name: 'fraud', requestKey: expect.any(String) });
+  });
+
+  it('offers no create, rename or delete in a folder the person only views', () => {
+    seed('viewer');
+    h.url = new URL('http://localhost/dashboard?workspace=1&folder=2');
+    render(Page);
+    expect(screen.queryByRole('button', { name: /^new/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'folder actions' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add tag' })).toBeNull();
+  });
+
+  it('renames, tags and deletes a folder through its reducers', async () => {
+    seed();
+    folderTags.set(new Map([[2n, ['pci']]]));
+    const renameFolder = vi.fn(async () => {});
+    const deleteFolder = vi.fn(async () => {});
+    const setFolderTags = vi.fn(async () => {});
+    vi.mocked(stdb.getConn).mockReturnValue({ reducers: { renameFolder, deleteFolder, setFolderTags } } as never);
+    h.url = new URL('http://localhost/dashboard?workspace=1&folder=2');
+    render(Page);
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove tag pci' }));
+    expect(setFolderTags).toHaveBeenCalledWith({ folderId: 2n, tags: [] });
+    await fireEvent.click(screen.getByRole('button', { name: 'folder actions' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'rename' }));
+    await fireEvent.input(screen.getByLabelText('Folder name'), { target: { value: 'Checkout v2' } });
+    await fireEvent.submit(screen.getByRole('form', { name: 'Rename Checkout' }));
+    expect(renameFolder).toHaveBeenCalledWith({ folderId: 2n, name: 'Checkout v2' });
+    await fireEvent.click(screen.getByRole('button', { name: 'folder actions' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'delete' }));
+    const confirm = screen.getByRole('button', { name: 'delete folder' });
+    expect(confirm).toBeDisabled();
+    await fireEvent.input(screen.getByLabelText('Folder name to confirm deletion'), { target: { value: 'Checkout' } });
+    await fireEvent.click(confirm);
+    expect(deleteFolder).toHaveBeenCalledWith({ folderId: 2n });
+  });
+
+  it('moves a board to a folder from the inspector, naming who gains access', async () => {
+    seed();
+    const moveBoardToFolder = vi.fn(async () => {});
+    vi.mocked(stdb.getConn).mockReturnValue({ reducers: { moveBoardToFolder } } as never);
+    h.url = new URL('http://localhost/dashboard?workspace=1');
+    render(Page);
+    await fireEvent.click(screen.getByRole('button', { name: 'Details for orphan' }));
+    const card = screen.getByTestId('board-card');
+    expect(card).toHaveTextContent('Workspace root');
+    await fireEvent.click(screen.getByRole('button', { name: 'move to folder' }));
+    await fireEvent.click(screen.getByRole('radio', { name: 'Payments' }));
+    expect(screen.getByText('No change in who can open this board')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'move' }));
+    expect(moveBoardToFolder).toHaveBeenCalledWith({ boardId: 14n, folderId: 1n });
+  });
+});
+

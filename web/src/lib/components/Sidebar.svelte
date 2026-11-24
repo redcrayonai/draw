@@ -5,6 +5,9 @@
   import { isDarkTheme } from '$shared/themes';
   import { myBoards } from '$lib/stdb';
   import { myWorkspaces, boardPermissions, managesWorkspace, settingsWorkspace } from '$lib/workspaces';
+  import { myFolders, boardFolders, boardTags, folderTree, folderCounts, tagCounts } from '$lib/folders';
+  import FolderTree from './FolderTree.svelte';
+  import TagPill from './TagPill.svelte';
   import Badge from './Badge.svelte';
   import Button from './Button.svelte';
   let {
@@ -12,6 +15,7 @@
     ontoggle,
     path = '',
     workspace = '',
+    folder = '',
     account,
     loading = false,
     signedIn = false,
@@ -25,6 +29,8 @@
     path?: string;
     /** the page's ?workspace= id ('' = none, '0' = boards outside every workspace) */
     workspace?: string;
+    /** the page's ?folder= id ('' = the workspace's top level) */
+    folder?: string;
     account?: string;
     loading?: boolean;
     signedIn?: boolean;
@@ -48,6 +54,9 @@
   let settingsOpen = $state<Record<string, boolean>>({});
   const href = (route: string, id: string) => appHref(`${route}?workspace=${id}`);
   const current = (route: string, id: string) => (path === route && active === id ? 'page' : undefined);
+  const shownFolder = $derived(path === '/dashboard' && $myFolders.some(f => f.id.toString() === folder) ? folder : '');
+  const folderBoards = $derived(folderCounts($myBoards, $boardFolders, new Set($myFolders.map(f => f.id)), $myFolders));
+  const tags = $derived(tagCounts($myBoards, $boardTags));
 </script>
 
 {#snippet icon(d: string)}
@@ -103,7 +112,8 @@
             </button>
             {#if expanded}
               <ul>
-                <li><a class="row l2" href={href('/dashboard', id)} aria-current={current('/dashboard', id)}>{@render icon('M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5H9z')}<span class="label">Boards</span> <span class="count num">{counts.get(id) ?? 0}</span></a></li>
+                <li><a class="row l2" href={href('/dashboard', id)} aria-current={shownFolder ? undefined : current('/dashboard', id)}>{@render icon('M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5H9z')}<span class="label">All boards</span> <span class="count num">{counts.get(id) ?? 0}</span></a></li>
+                <li><FolderTree nodes={folderTree($myFolders, ws.id)} current={id === active ? shownFolder : ''} counts={folderBoards} href={(f) => appHref(`/dashboard?workspace=${id}&folder=${f}`)} /></li>
                 <li>
                   <button class="row l2" aria-expanded={showSettings} onclick={() => (settingsOpen[id] = !showSettings)}>
                     {@render icon('M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4')}<span class="label">Settings</span>{@render chevron(showSettings)}
@@ -121,6 +131,15 @@
             {/if}
           </li>
         {/each}
+      </ul>
+    </nav>
+  {/if}
+
+  {#if tags.length}
+    <nav aria-label="Tags">
+      <div class="group"><span>Tags</span></div>
+      <ul class="tags">
+        {#each tags as t (t.tag)}<li><a class="tag" href={appHref(`/dashboard?tag=${encodeURIComponent(t.tag)}`)}><TagPill tag={t.tag} count={t.count} /></a></li>{/each}
       </ul>
     </nav>
   {/if}
@@ -146,25 +165,29 @@
   .avatar { display: grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%;
     background: var(--rc-hover); border: 1px solid var(--rc-border); font: 600 10px/1 var(--rc-sans); }
   .signin { padding: 0 8px 8px; }
-  nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-  .row { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: var(--rc-r-sm);
+  /* :global so FolderTree's rows and lists look like these */
+  nav :global(ul) { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+  .side :global(.row) { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 30px; padding: 0 8px; border: 0; border-radius: var(--rc-r-sm);
     background: transparent; font: 500 13px/1.2 var(--rc-sans); color: var(--rc-muted); text-align: left; text-decoration: none; cursor: pointer;
     transition: color var(--rc-dur) var(--rc-ease), background var(--rc-dur) var(--rc-ease); }
-  .row:hover { color: var(--rc-ink); background: color-mix(in srgb, var(--rc-hover) 60%, transparent); }
-  .row[aria-current='page'] { color: var(--rc-ink); background: var(--rc-hover); }
-  .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .count { flex: none; font: 400 11px/1 var(--rc-mono); color: var(--rc-faint); }
-  .icon { flex: none; }
+  .side :global(.row:hover) { color: var(--rc-ink); background: color-mix(in srgb, var(--rc-hover) 60%, transparent); }
+  .side :global(.row[aria-current='page']) { color: var(--rc-ink); background: var(--rc-hover); }
+  .side :global(.label) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side :global(.row .count) { flex: none; font: 400 11px/1 var(--rc-mono); color: var(--rc-faint); }
+  .side :global(.icon) { flex: none; }
   .chev { flex: none; color: var(--rc-faint); transition: transform var(--rc-dur) var(--rc-ease); }
   .chev.down { transform: rotate(90deg); }
   .group { display: flex; align-items: center; justify-content: space-between; padding: 18px 4px 6px 8px;
     font: 600 11px/1 var(--rc-sans); letter-spacing: 0.06em; text-transform: uppercase; color: var(--rc-faint); }
   .add { display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--rc-r-xs); color: var(--rc-faint); }
   .add:hover, .add[aria-current='page'] { color: var(--rc-ink); background: var(--rc-hover); }
-  .ws { color: var(--rc-ink); font-weight: 600; }
+  .side .ws { color: var(--rc-ink); font-weight: 600; }
   .mark { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: var(--rc-r-xs);
     background: var(--rc-hover); border: 1px solid var(--rc-border); font: 600 11px/1 var(--rc-sans); color: var(--rc-ink); }
-  .l2 { padding-left: 30px; }
-  .l3 { padding-left: 55px; font-weight: 400; }
+  .side .l2 { padding-left: 30px; }
+  .side .l3 { padding-left: 55px; font-weight: 400; }
+  .tags { flex-direction: row; flex-wrap: wrap; gap: 6px; padding: 0 8px; }
+  .tag { display: inline-flex; max-width: 100%; border-radius: 999px; text-decoration: none; }
+  .tag:hover :global(.tag-pill) { background: var(--rc-hover); }
   .foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--rc-divider); }
 </style>

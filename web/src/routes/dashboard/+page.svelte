@@ -2,7 +2,7 @@
   import { page } from '$app/state';
   import { authenticatedHref } from '$lib/session';
   import { stdbState, myBoards, identityHex, myArchitectureHistories, architectureVersions, myAgentLinks, myAgentGrants, boardSlugs, myActivity } from '$lib/stdb';
-  import { myWorkspaces, boardPermissions } from '$lib/workspaces';
+  import { myWorkspaces, boardPermissions, workspaceMembers, workspaceTeams } from '$lib/workspaces';
   import { Identity } from 'spacetimedb';
   import { callReducer } from '$lib/reducer';
   import { createBoard } from '$lib/create-board';
@@ -12,6 +12,7 @@
   import {
     accessFacets,
     ago,
+    appHref,
     canvasHref,
     cardState,
     filterBoards,
@@ -24,7 +25,8 @@
   import { filterFeed } from '$lib/activity';
   import BoardCard from '$lib/components/BoardCard.svelte';
   import BoardTile from '$lib/components/BoardTile.svelte';
-  import { boardTags, folderTags, tagCounts } from '$lib/folders';
+  import { boardTags, folderTags, tagCounts, myFolders, boardFolders, folderGrants, folderTeamGrants, folderPath, boardsIn, folderCounts, withBranches, audienceChange, audienceNames, canAddTo, placedIn } from '$lib/folders';
+  import FolderHeader from '$lib/components/FolderHeader.svelte';
   import TagPill from '$lib/components/TagPill.svelte';
   import TagChip from '$lib/components/TagChip.svelte';
   import SearchBar from '$lib/components/SearchBar.svelte';
@@ -45,15 +47,30 @@
   let created = $state<{ name: string; boardId: bigint } | null>(null);
 
   const scopedBoards = $derived(chosen ? $myBoards.filter(board => ($boardPermissions.get(board.boardId)?.workspaceId ?? 0n).toString() === chosen) : $myBoards);
-  const facets = $derived(accessFacets(scopedBoards, []));
+  const workspace = $derived($myWorkspaces.find(workspace => workspace.id.toString() === chosen));
+  // ?folder= names a folder of this workspace; one not in my_folders (deleted, no access) shows the top level
+  const visible = $derived(new Set($myFolders.map(f => f.id)));
+  const folder = $derived(workspace && $myFolders.find(f => f.workspaceId === workspace.id && f.id.toString() === page.url.searchParams.get('folder')));
+  const path = $derived(folder ? folderPath($myFolders, folder.id) : []);
+  const placed = (boardId: bigint) => placedIn($boardFolders, visible, boardId);
+  const workspaceOf = (boardId: bigint) => $boardPermissions.get(boardId)?.workspaceId ?? 0n;
+  // a workspace page lists one level: its folders first, then the boards filed there; All boards stays one flat list
+  const listed = $derived(workspace ? boardsIn(scopedBoards, $boardFolders, visible, workspaceOf, workspace.id, folder?.id ?? 0n) : scopedBoards);
+  const subfolders = $derived(workspace ? $myFolders.filter(f => f.workspaceId === workspace.id && (folder ? f.parentId === folder.id : !visible.has(f.parentId))).sort((a, b) => a.name.localeCompare(b.name)) : []);
+  const inFolder = $derived(folderCounts(scopedBoards, $boardFolders, visible, $myFolders));
+  const folderHref = (id: bigint) => appHref(`/dashboard?workspace=${chosen}&folder=${id}`);
+  const canFolder = $derived(!!workspace && canAddTo(folder, workspace.role) && path.length < 5);
+  const canBoard = $derived(folder ? canAddTo(folder, workspace?.role ?? '') : true);
+  const facets = $derived(accessFacets(listed, []));
   let tagFilter = $state('');
-  const tagList = $derived(tagCounts(scopedBoards, $boardTags));
+  $effect.pre(() => { tagFilter = page.url.searchParams.get('tag') ?? ''; });
+  const tagList = $derived(tagCounts(listed, $boardTags));
   // a tag that left the list stops filtering, so no board stays hidden behind a pill that is gone
   const activeTag = $derived(tagList.some(t => t.tag === tagFilter) ? tagFilter : '');
-  const shown = $derived(sortBoards(filterBoards(scopedBoards, query, facet), sort).filter(b => !activeTag || ($boardTags.get(b.boardId) ?? []).includes(activeTag)));
+  const shown = $derived(sortBoards(filterBoards(listed, query, facet), sort).filter(b => !activeTag || ($boardTags.get(b.boardId) ?? []).includes(activeTag)));
   const suggestions = $derived([...new Set([...$boardTags.values(), ...$folderTags.values()].flat())].sort());
   const versionByBoard = $derived(new Map($architectureVersions.map((v) => [v.boardId, v])));
-  const workspace = $derived($myWorkspaces.find(workspace => workspace.id.toString() === chosen));
+  const gallery = $derived(workspace ? withBranches(shown, versionByBoard) : { tiles: shown, branches: new Map() });
   const scope = $derived(chosen === '0' ? 'outside every workspace' : workspace ? `in ${workspace.name}` : '');
   // sessions an agent checkpointed in the last hour, newest first; the minute tick ages them on a quiet tab
   let now = $state(Date.now());
@@ -109,7 +126,8 @@
 
   async function create(name: string, orgId: string) {
     const identity = $identityHex;
-    const boardId = orgId.startsWith('workspace:')
+    const boardId = folder ? await createBoard(name, '', undefined, folder.id)
+      : orgId.startsWith('workspace:')
       ? await createBoard(name, '', BigInt(orgId.slice(10)))
       : await createBoard(name, orgId);
     if ($identityHex !== identity) return;
@@ -126,6 +144,12 @@
     callReducer((c) =>
       mode === null ? c.reducers.stopLinkShare({ boardId }) : c.reducers.setLinkShare({ boardId, mode, token: newShareToken() })
     );
+  const audience = (boardId: bigint, to: bigint) => {
+    const keys = audienceChange(placed(boardId), to, $myFolders, $folderGrants, $folderTeamGrants);
+    const id = workspaceOf(boardId);
+    const names = (k: string[]) => audienceNames(k, $workspaceMembers.filter(m => m.workspaceId === id), $workspaceTeams.filter(t => t.workspaceId === id), $myWorkspaces.find(w => w.id === id)?.name ?? 'the workspace');
+    return { gains: names(keys.gains), loses: names(keys.loses) };
+  };
   const shareWithAgent = (boardId: bigint, agentHex: string, on: boolean) => {
     const agent = new Identity(agentHex);
     return callReducer((c) =>
@@ -140,20 +164,29 @@
 
 <div class="page" class:inspecting={selectedBoard}>
   <section class="content">
-    <header class="header">
-      <div class="title">
-        <h1>Boards</h1>
-        <span class="count num">{plural(scopedBoards.length, 'board')}{scope ? ` ${scope}` : ''}{shown.length !== scopedBoards.length ? ` · ${shown.length} shown` : ''}</span>
-      </div>
-      <div class="tools">
+    <FolderHeader
+      {workspace}
+      {path}
+      count={folder ? `${plural(listed.length, 'board')} · ${plural(subfolders.length, 'folder')}${shown.length !== listed.length ? ` · ${shown.length} shown` : ''}` : `${plural(scopedBoards.length, 'board')}${scope ? ` ${scope}` : ''}${shown.length !== scopedBoards.length ? ` · ${shown.length} shown` : ''}`}
+      {canBoard}
+      {canFolder}
+      disabled={$stdbState.status !== 'live'}
+      onnewboard={() => (creating = true)}
+      oncreatefolder={(name) => callReducer((c) => c.reducers.createFolder({ workspaceId: workspace!.id, parentId: folder?.id ?? 0n, name }))}
+      tags={folder ? $folderTags.get(folder.id) ?? [] : []}
+      {suggestions}
+      onrename={(name) => callReducer((c) => c.reducers.renameFolder({ folderId: folder!.id, name }))}
+      ondelete={() => callReducer((c) => c.reducers.deleteFolder({ folderId: folder!.id }))}
+      ontags={(tags) => callReducer((c) => c.reducers.setFolderTags({ folderId: folder!.id, tags }))}
+    >
+      {#snippet tools()}
         <SearchBar value={query} oninput={(v) => (query = v)} />
         <Segmented label="Sort" options={SORTS} value={sort} onchange={(v) => (sort = v)} />
-        <Button variant="primary" disabled={$stdbState.status !== 'live'} onclick={() => (creating = true)}>new board</Button>
-      </div>
-    </header>
+      {/snippet}
+    </FolderHeader>
 
     {#if creating}
-      <NewBoardDialog teams={[]} workspaces={$myWorkspaces} destination={createDestination} {create} onclose={() => (creating = false)} />
+      <NewBoardDialog teams={[]} workspaces={folder ? [workspace!] : $myWorkspaces} destination={createDestination} {create} onclose={() => (creating = false)} />
     {/if}
     {#if created}
       <div class="notice created" role="status">Created {created.name}.{#if newSlug} <a href={authenticatedHref(canvasHref(newSlug))}>Open in canvas</a>{/if}</div>
@@ -216,7 +249,13 @@
         </section>
       {/if}
       <div class="gallery">
-        {#each shown as b (b.boardId)}
+        {#each subfolders as f (f.id)}
+          <a class="folder-tile" href={folderHref(f.id)}>
+            <span class="thumb"><svg width="40" height="40" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="0.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h4l1.5 1.5h5.5v7h-11z" /></svg></span>
+            <span class="meta"><span class="name">{f.name}</span><span class="stats num">folder · {plural(inFolder.get(f.id) ?? 0, 'board')}</span></span>
+          </a>
+        {/each}
+        {#each gallery.tiles as b (b.boardId)}
           <BoardTile
             board={b}
             slug={$boardSlugs.get(b.boardId)}
@@ -224,13 +263,15 @@
             selected={b.boardId === selected}
             highlight={lit && b.boardId === newId}
             tags={$boardTags.get(b.boardId)}
+            branches={gallery.branches.get(b.boardId)}
+            slugOf={(id) => $boardSlugs.get(id)}
             onselect={() => (selected = selected === b.boardId ? null : b.boardId)}
           />
         {:else}
           <div class="state">
-            {#if scopedBoards.length === 0}
-              <p>No boards yet.</p>
-              <Button variant="primary" disabled={$stdbState.status !== 'live'} onclick={() => (creating = true)}>new board</Button>
+            {#if listed.length === 0}
+              <p>{folder ? 'No boards in this folder yet.' : subfolders.length ? 'No boards outside the folders yet.' : 'No boards yet.'}</p>
+              {#if canBoard}<Button variant="primary" disabled={$stdbState.status !== 'live'} onclick={() => (creating = true)}>new board</Button>{/if}
             {:else if query.trim()}
               <p>No boards match “{query.trim()}”.</p>
               <Button variant="ghost" onclick={() => (query = '')}>clear search</Button>
@@ -268,6 +309,11 @@
             tags={$boardTags.get(b.boardId) ?? []}
             suggestions={suggestions.filter(s => !($boardTags.get(b.boardId) ?? []).includes(s))}
             ontags={(tags) => callReducer((c) => c.reducers.setBoardTags({ boardId: b.boardId, tags }))}
+            folders={$myFolders.filter(f => f.workspaceId === workspaceOf(b.boardId))}
+            folderId={placed(b.boardId)}
+            change={(to) => audience(b.boardId, to)}
+            onmove={(folderId) => callReducer((c) => c.reducers.moveBoardToFolder({ boardId: b.boardId, folderId }))}
+            root={$myWorkspaces.find(w => w.id === workspaceOf(b.boardId))?.role !== 'guest'}
           />
         {/key}
       {:else}
@@ -283,11 +329,6 @@
 <style>
   .page { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 100vh; }
   .content { min-width: 0; padding: 24px 28px 40px; }
-  .header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin-bottom: 16px; }
-  .title { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
-  h1 { font: 600 22px/1.2 var(--rc-sans); letter-spacing: -0.01em; color: var(--rc-ink); margin: 0; }
-  .count { font: 400 13px/1.2 var(--rc-sans); color: var(--rc-muted); }
-  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
   .facets { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
   .divider { width: 1px; height: 18px; background: var(--rc-divider); margin: 0 4px; }
   .sessions { margin-bottom: 16px; }
@@ -302,6 +343,15 @@
   .pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--rc-accent); box-shadow: 0 0 0 4px var(--rc-accent-soft); }
   .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; }
   .gallery > .state { grid-column: 1 / -1; }
+  /* a folder tile wears BoardTile's frame */
+  .folder-tile { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--rc-divider); border-radius: var(--rc-r-lg);
+    background: var(--rc-card); overflow: hidden; text-decoration: none; transition: border-color var(--rc-dur) var(--rc-ease); }
+  .folder-tile:hover { border-color: var(--rc-border); }
+  .folder-tile .thumb { display: grid; place-items: center; height: 128px; border-bottom: 1px solid var(--rc-divider); color: var(--rc-faint);
+    background: var(--rc-paper) radial-gradient(circle, color-mix(in srgb, var(--rc-ink) 9%, transparent) 1px, transparent 1.3px) 0 0 / 12px 12px; }
+  .folder-tile .meta { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px 12px; }
+  .folder-tile .name { font: 600 13px/1.3 var(--rc-sans); color: var(--rc-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .folder-tile .stats { font: 400 12px/1.3 var(--rc-sans); color: var(--rc-muted); }
   .inspector { position: sticky; top: 0; height: 100vh; overflow-y: auto; border-left: 1px solid var(--rc-divider); background: var(--rc-page); }
   .activity { padding: 18px; }
   .activity h2 { font: 600 13px/1 var(--rc-sans); color: var(--rc-ink); margin: 0 0 8px; }
@@ -328,7 +378,5 @@
   }
   @media (max-width: 600px) {
     .content { padding: 20px 16px 32px; }
-    .tools { width: 100%; }
-    .tools :global(.wrap) { flex: 1 1 100%; }
   }
 </style>

@@ -314,3 +314,23 @@ describe('BoardCard tags row', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('tag rule: tags are at most 40 characters.');
   });
 });
+
+describe('BoardCard folder row', () => {
+  const perm = (canManage: boolean) => ({ boardId: 1n, workspaceId: 4n, role: canManage ? 'manager' : 'editor', defaultRole: 'none', canEdit: true, canManage });
+  const folders = [{ id: 1n, workspaceId: 4n, parentId: 0n, name: 'Payments', defaultRole: 'none', role: 'manager' }, { id: 2n, workspaceId: 4n, parentId: 1n, name: 'Checkout', defaultRole: 'none', role: 'manager' }];
+  const base = { board: myBoard({ access: 'team' }), folders, folderId: 2n, change: () => ({ gains: [], loses: [] }), onmove: vi.fn() };
+  it('shows the path and lets a manager open the move dialog', async () => {
+    render(BoardCard, { props: { ...base, permission: perm(true) } });
+    expect(screen.getByText('Payments / Checkout')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'move to folder' }));
+    expect(screen.getByRole('form', { name: /Move .* to a folder/ })).toBeInTheDocument();
+  });
+  it('offers no move to a non-manager, or for a branch', () => {
+    const { unmount } = render(BoardCard, { props: { ...base, permission: perm(false) } });
+    expect(screen.getByText('Payments / Checkout')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'move to folder' })).toBeNull();
+    unmount();
+    render(BoardCard, { props: { ...base, permission: perm(true), version: { boardId: 1n, historyId: 0n, index: 0, assertionMode: 'intent', baseBoardId: 9n, ref: '', sha: '', status: 'draft' } } });
+    expect(screen.queryByRole('button', { name: 'move to folder' })).toBeNull();
+  });
+});
