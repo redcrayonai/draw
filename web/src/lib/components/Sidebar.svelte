@@ -54,7 +54,7 @@
   let settingsOpen = $state<Record<string, boolean>>({});
   const href = (route: string, id: string) => appHref(`${route}?workspace=${id}`);
   const current = (route: string, id: string) => (path === route && active === id ? 'page' : undefined);
-  const shownFolder = $derived(path === '/dashboard' && $myFolders.some(f => f.id.toString() === folder) ? folder : '');
+  const shownFolder = $derived(path === '/dashboard' && $myFolders.some(f => f.id.toString() === folder && f.workspaceId.toString() === active) ? folder : '');
   const folderBoards = $derived(folderCounts($myBoards, $boardFolders, new Set($myFolders.map(f => f.id)), $myFolders));
   const tags = $derived(tagCounts($myBoards, $boardTags));
 </script>
@@ -111,9 +111,10 @@
               {@render chevron(expanded)}<span class="mark" aria-hidden="true">{ws.name.trim().charAt(0).toUpperCase()}</span><span class="label">{ws.name}</span> <span class="count">{ws.personal ? 'personal' : ws.role}</span>
             </button>
             {#if expanded}
+              {@const tree = folderTree($myFolders, ws.id)}
               <ul>
                 <li><a class="row l2" href={href('/dashboard', id)} aria-current={shownFolder ? undefined : current('/dashboard', id)}>{@render icon('M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5H9z')}<span class="label">All boards</span> <span class="count num">{counts.get(id) ?? 0}</span></a></li>
-                <li><FolderTree nodes={folderTree($myFolders, ws.id)} current={id === active ? shownFolder : ''} counts={folderBoards} href={(f) => appHref(`/dashboard?workspace=${id}&folder=${f}`)} /></li>
+                {#if tree.length}<li><FolderTree nodes={tree} current={id === active ? shownFolder : ''} counts={folderBoards} href={(f) => appHref(`/dashboard?workspace=${id}&folder=${f}`)} /></li>{/if}
                 <li>
                   <button class="row l2" aria-expanded={showSettings} onclick={() => (settingsOpen[id] = !showSettings)}>
                     {@render icon('M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4')}<span class="label">Settings</span>{@render chevron(showSettings)}

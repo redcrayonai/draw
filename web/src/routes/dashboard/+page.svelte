@@ -1,5 +1,6 @@
 <script lang="ts">
   import { page } from '$app/state';
+  import { goto } from '$app/navigation';
   import { authenticatedHref } from '$lib/session';
   import { stdbState, myBoards, identityHex, myArchitectureHistories, architectureVersions, myAgentLinks, myAgentGrants, boardSlugs, myActivity } from '$lib/stdb';
   import { myWorkspaces, boardPermissions, workspaceMembers, workspaceTeams } from '$lib/workspaces';
@@ -70,7 +71,10 @@
   const shown = $derived(sortBoards(filterBoards(listed, query, facet), sort).filter(b => !activeTag || ($boardTags.get(b.boardId) ?? []).includes(activeTag)));
   const suggestions = $derived([...new Set([...$boardTags.values(), ...$folderTags.values()].flat())].sort());
   const versionByBoard = $derived(new Map($architectureVersions.map((v) => [v.boardId, v])));
-  const gallery = $derived(workspace ? withBranches(shown, versionByBoard) : { tiles: shown, branches: new Map() });
+  const gallery = $derived(withBranches(shown, versionByBoard));
+  // the count counts tiles: a branch folded onto its base is a line, not a board of its own
+  const tileCount = $derived(withBranches(listed, versionByBoard).tiles.length);
+  const filtered = $derived(shown.length !== listed.length ? ` · ${gallery.tiles.length} shown` : '');
   const scope = $derived(chosen === '0' ? 'outside every workspace' : workspace ? `in ${workspace.name}` : '');
   // sessions an agent checkpointed in the last hour, newest first; the minute tick ages them on a quiet tab
   let now = $state(Date.now());
@@ -167,7 +171,7 @@
     <FolderHeader
       {workspace}
       {path}
-      count={folder ? `${plural(listed.length, 'board')} · ${plural(subfolders.length, 'folder')}${shown.length !== listed.length ? ` · ${shown.length} shown` : ''}` : `${plural(scopedBoards.length, 'board')}${scope ? ` ${scope}` : ''}${shown.length !== scopedBoards.length ? ` · ${shown.length} shown` : ''}`}
+      count={`${plural(tileCount, 'board')}${folder || subfolders.length ? ` · ${plural(subfolders.length, 'folder')}` : scope ? ` ${scope}` : ''}${filtered}`}
       {canBoard}
       {canFolder}
       disabled={$stdbState.status !== 'live'}
@@ -176,7 +180,11 @@
       tags={folder ? $folderTags.get(folder.id) ?? [] : []}
       {suggestions}
       onrename={(name) => callReducer((c) => c.reducers.renameFolder({ folderId: folder!.id, name }))}
-      ondelete={() => callReducer((c) => c.reducers.deleteFolder({ folderId: folder!.id }))}
+      ondelete={async () => {
+        const parent = path.at(-2);
+        await callReducer((c) => c.reducers.deleteFolder({ folderId: folder!.id }));
+        await goto(parent ? folderHref(parent.id) : appHref(`/dashboard?workspace=${chosen}`));
+      }}
       ontags={(tags) => callReducer((c) => c.reducers.setFolderTags({ folderId: folder!.id, tags }))}
     >
       {#snippet tools()}

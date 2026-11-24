@@ -44,7 +44,7 @@
       <ul class="branches">
         {#each branches as line (line.board.boardId)}
           {@const s = slugOf(line.board.boardId)}
-          <li><span aria-hidden="true">⑂</span><span class="sr-only">branch</span> <a href={s ? authenticatedHref(canvasHref(s)) : undefined}>{line.board.name}</a> · {line.status}</li>
+          <li><span aria-hidden="true">⑂</span><span class="sr-only">branch</span> {#if s}<a href={authenticatedHref(canvasHref(s))}>{line.board.name}</a>{:else}{line.board.name}{/if} · {line.status}</li>
         {/each}
       </ul>
     {/if}

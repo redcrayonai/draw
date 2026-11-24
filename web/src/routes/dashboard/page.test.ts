@@ -6,6 +6,7 @@ import type { Writable } from 'svelte/store';
 const h = vi.hoisted(() => ({
   url: new URL('http://localhost/dashboard'),
   navigate: vi.fn(),
+  goto: vi.fn(),
   config: {
     accounts: undefined as string | undefined,
     spacetimeUri: 'ws://127.0.0.1:3100',
@@ -14,6 +15,7 @@ const h = vi.hoisted(() => ({
   },
 }));
 vi.mock('$lib/config', () => ({ config: h.config }));
+vi.mock('$app/navigation', () => ({ goto: h.goto }));
 vi.mock('$app/state', () => ({ page: { get url() { return h.url; } } }));
 vi.mock('$lib/stdb', async () => {
   const { writable } = await import('svelte/store');
@@ -88,6 +90,7 @@ beforeEach(() => {
   h.url = new URL('http://localhost/dashboard');
   vi.stubGlobal('location', { ...window.location, assign: h.navigate });
   h.navigate.mockReset();
+  h.goto.mockReset();
   resetWorkspaces();
   h.config.accounts = undefined;
   boards.set([DEMO, PAYMENTS]);
@@ -586,7 +589,7 @@ describe('folders on the dashboard', () => {
     expect(h1).toHaveTextContent('Acme Architecture / Payments / Checkout');
     expect(screen.getByRole('link', { name: 'Acme Architecture' })).toHaveAttribute('href', '/dashboard?workspace=1&db=redcrayon-test');
     expect(screen.getByRole('link', { name: 'Payments' })).toHaveAttribute('href', '/dashboard?workspace=1&folder=1&db=redcrayon-test');
-    expect(screen.getByText('2 boards · 1 folder')).toBeInTheDocument(); // a branch is a board too, as in every count
+    expect(screen.getByText('1 board · 1 folder')).toBeInTheDocument(); // the count counts tiles: the branch rides on its base
     const gallery = container.querySelector('.gallery')!;
     expect(gallery.firstElementChild).toHaveTextContent('Refunds');
     expect(gallery.firstElementChild).toHaveTextContent('folder · 1 board');
@@ -620,7 +623,7 @@ describe('folders on the dashboard', () => {
   it('keeps the flat list of every board under All boards', () => {
     seed();
     render(Page);
-    for (const name of ['checkout-flow', 'add-3ds', 'refund-job', 'ledger', 'orphan']) expect(tile(name)).toBeInTheDocument();
+    for (const name of ['checkout-flow', 'refund-job', 'ledger', 'orphan']) expect(tile(name)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Payments/ })).toBeNull();
   });
 
@@ -675,6 +678,41 @@ describe('folders on the dashboard', () => {
     await fireEvent.input(screen.getByLabelText('Folder name to confirm deletion'), { target: { value: 'Checkout' } });
     await fireEvent.click(confirm);
     expect(deleteFolder).toHaveBeenCalledWith({ folderId: 2n });
+    await vi.waitFor(() => expect(h.goto).toHaveBeenCalledWith('/dashboard?workspace=1&folder=1&db=redcrayon-test'));
+  });
+
+  it('goes to the workspace top level after deleting a top-level folder', async () => {
+    seed();
+    const deleteFolder = vi.fn(async () => {});
+    vi.mocked(stdb.getConn).mockReturnValue({ reducers: { deleteFolder } } as never);
+    h.url = new URL('http://localhost/dashboard?workspace=1&folder=1');
+    render(Page);
+    await fireEvent.click(screen.getByRole('button', { name: 'folder actions' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'delete' }));
+    await fireEvent.input(screen.getByLabelText('Folder name to confirm deletion'), { target: { value: 'Payments' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'delete folder' }));
+    await vi.waitFor(() => expect(h.goto).toHaveBeenCalledWith('/dashboard?workspace=1&db=redcrayon-test'));
+  });
+
+  it('counts the tiles a page lists, and says how many show only when a filter hides some', async () => {
+    seed();
+    h.url = new URL('http://localhost/dashboard?workspace=1');
+    render(Page);
+    expect(screen.getByText('1 board · 1 folder')).toBeInTheDocument();
+    await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'zzz' } });
+    expect(screen.getByText('1 board · 1 folder · 0 shown')).toBeInTheDocument();
+  });
+
+  it('folds a branch onto its base on the flat list too, and keeps a branch whose base is not listed', () => {
+    seed();
+    boards.update(rows => [...rows, myBoard({ boardId: 15n, name: 'lone-branch' })]);
+    versions.update(rows => [...rows, { boardId: 15n, historyId: 0n, index: 0, assertionMode: 'intent', baseBoardId: 99n, ref: '', sha: '', status: 'draft' }]);
+    render(Page);
+    expect(tile('checkout-flow')).toBeInTheDocument();
+    expect(tile('add-3ds')).toBeNull();
+    expect(screen.getByRole('link', { name: 'add-3ds' }).closest('article')).toHaveTextContent('add-3ds · draft');
+    expect(tile('lone-branch')).toBeInTheDocument();
+    expect(screen.getByText('5 boards')).toBeInTheDocument();
   });
 
   it('moves a board to a folder from the inspector, naming who gains access', async () => {

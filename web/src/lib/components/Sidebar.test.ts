@@ -100,4 +100,17 @@ describe('Sidebar', () => {
     render(Sidebar, { props: { theme: 'dark', ontoggle: () => {}, path: '/dashboard' } });
     expect(screen.queryByRole('navigation', { name: 'Tags' })).toBeNull();
   });
+
+  it('marks a folder only within the workspace the page shows', () => {
+    myFolders.set([{ id: 7n, workspaceId: 1n, parentId: 0n, name: 'Elsewhere', defaultRole: 'none', role: 'editor' }]);
+    render(Sidebar, { props: { theme: 'dark', ontoggle: () => {}, path: '/dashboard', workspace: '2', folder: '7' } });
+    const nav = screen.getByRole('navigation', { name: 'Workspaces' });
+    expect(within(nav).getByRole('link', { name: /^All boards 1$/ })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('renders no empty row for a workspace without folders', () => {
+    render(Sidebar, { props: { theme: 'dark', ontoggle: () => {}, path: '/dashboard', workspace: '2' } });
+    const nav = screen.getByRole('navigation', { name: 'Workspaces' });
+    expect(within(nav).getByRole('link', { name: /^All boards 1$/ }).closest('ul')!.children).toHaveLength(2);
+  });
 });
