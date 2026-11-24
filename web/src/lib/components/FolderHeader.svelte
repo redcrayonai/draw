@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { appHref } from '$lib/boards';
-  import { canAddTo, sharedThrough, folderGrants, folderTeamGrants, type MyFolder } from '$lib/folders';
+  import { canAddTo, sharedThrough, shareLine, folderGrants, folderTeamGrants, type MyFolder } from '$lib/folders';
   import { workspaceMembers, workspaceTeams, type Workspace } from '$lib/workspaces';
   import TagEditor from './TagEditor.svelte';
   import FolderAccess from './FolderAccess.svelte';
@@ -43,23 +43,25 @@
   $effect(() => input?.focus());
   const ready = $derived(form === 'delete' ? text === folder?.name : !!text.trim() && !(form === 'rename' && text.trim() === folder?.name));
 
-  let sharing = $state(false);
+  // open for one folder: moving to another folder closes it
+  let sharingFor = $state<bigint>();
+  const sharing = $derived(!!folder && sharingFor === folder.id);
   let opener: HTMLElement | undefined;
   function share() {
     const from = document.activeElement as HTMLElement | null;
     // from the menu, focus goes back to the menu's button: the item is gone once the menu closes
     opener = (from?.closest('.pop') ? from.closest('.menu')?.querySelector('button') : from) ?? undefined;
     form = null;
-    sharing = true;
+    sharingFor = folder?.id;
   }
   function unshare() {
-    sharing = false;
+    sharingFor = undefined;
     opener?.focus();
   }
 
   function start(next: typeof form) {
     if (busy) return;
-    sharing = false;
+    sharingFor = undefined;
     text = next === 'rename' ? folder?.name ?? '' : '';
     error = '';
     form = next;
@@ -103,21 +105,12 @@
   </div>
 {/snippet}
 
-<header class="header">
-  <div class="bar">
-  <div class="title" class:stacked={!!folder}>
-    {#if folder && workspace}
-      <h1 class="path"><a class="crumb" href={folderHref()}>{workspace.name}</a>{#each path.slice(0, -1) as f (f.id)}{' '}<span class="sep" aria-hidden="true">/</span>{' '}<a class="crumb" href={folderHref(f.id)}>{f.name}</a>{/each}{' '}<span class="sep" aria-hidden="true">/</span>{' '}<span class="here" aria-current="page">{folder.name}</span></h1>
-    {:else}
-      <h1>Boards</h1>
-    {/if}
-    <span class="count num">{count}</span>
-  </div>
+{#snippet toolRow()}
   <div class="tools">
     {@render tools()}
     {#if folder}
       <span class="share-wide"><Button aria-expanded={sharing} onclick={share}>share folder</Button></span>
-      <!-- a narrow header has no room for the share button, so it moves into this menu -->
+      <!-- on a phone the share button moves into this menu -->
       {@render menu('folder', 'folder actions', [['share folder', share, 'narrow-only'], ...(canEdit ? [['rename', () => start('rename')]] : []), ...(canDelete ? [['delete', () => start('delete')]] : [])] as [string, () => void, string?][], !canEdit && !canDelete)}
     {/if}
     {#if canFolder}
@@ -126,7 +119,22 @@
       <Button variant="primary" {disabled} onclick={onnewboard}>new board</Button>
     {/if}
   </div>
-  </div>
+{/snippet}
+
+<!-- A folder page gives the path a row of its own; the count and the tools share the second row. -->
+<header class="header">
+  {#if folder && workspace}
+    <h1 class="path"><a class="crumb root" href={folderHref()}>{workspace.name}</a>{#each path.slice(0, -1) as f (f.id)}{' '}<span class="sep" aria-hidden="true">/</span>{' '}<a class="crumb" href={folderHref(f.id)}>{f.name}</a>{/each}{' '}<span class="sep" aria-hidden="true">/</span>{' '}<span class="here" aria-current="page">{folder.name}</span></h1>
+    <div class="bar">
+      <span class="count num">{count}</span>
+      {@render toolRow()}
+    </div>
+  {:else}
+    <div class="bar">
+      <div class="title"><h1>Boards</h1><span class="count num">{count}</span></div>
+      {@render toolRow()}
+    </div>
+  {/if}
 </header>
 
 {#if form}
@@ -151,7 +159,7 @@
 
 {#if folder && (shared || tags.length || canEdit)}
   <div class="strip">
-    {#if shared}<p class="shared">Shared through {shared.folder.name}: {shared.text}</p>{/if}
+    {#if shared}<p class="shared">{shareLine(shared, 'folder')}</p>{/if}
     {#if tags.length || canEdit}
       <div class="tag-group" role="group" aria-label="Folder tags"><TagEditor {tags} {suggestions} disabled={disabled || !canEdit} onchange={ontags} /></div>
     {/if}
@@ -164,15 +172,14 @@
   .header { container-type: inline-size; margin-bottom: 16px; }
   .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; }
   .title { display: flex; align-items: baseline; gap: 12px; flex: 1 1 260px; min-width: 0; }
-  /* in a folder the count sits under the path, so the path keeps the row's width */
-  .title.stacked { flex-direction: column; align-items: stretch; gap: 4px; }
   h1 { font: 600 22px/1.2 var(--rc-sans); letter-spacing: -0.01em; color: var(--rc-ink); margin: 0; }
-  .path { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
-  /* parents give way first (the large shrink factor), the folder's own name last */
+  .path { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin-bottom: 12px; overflow: hidden; white-space: nowrap; }
+  /* the middle crumbs give way first (the large shrink factor); the workspace and the folder's own name last */
+  .crumb.root { flex-shrink: 10; min-width: 6ch; }
   .crumb { flex: 0 1000 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--rc-muted); text-decoration: none; }
   .crumb:hover { color: var(--rc-ink); text-decoration: underline; }
   .sep { flex: none; font-weight: 400; color: var(--rc-faint); }
-  .here { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
+  .here { flex: 0 0.01 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
   .count { flex: none; font: 400 13px/1.2 var(--rc-sans); color: var(--rc-muted); }
   .tools { display: flex; align-items: center; gap: 8px 12px; flex: 0 1 auto; min-width: 0; }
   .tools :global(.wrap) { flex: 0 1 220px; min-width: 140px; }
@@ -200,14 +207,11 @@
   .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: -4px 0 16px; }
   .shared { margin: 0; font: 400 13px/1.5 var(--rc-sans); color: var(--rc-ink); overflow-wrap: anywhere; }
   .tag-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-  /* "share folder" is a button only while title and tools have room for it; narrower (1440px with
-     the inspector, phones) it moves into "folder actions" so the path and tools keep their rows */
+  /* "share folder" is a button on desktop; on a phone it moves into "folder actions" */
   .narrow-only { display: none; }
-  @container (max-width: 999px) {
+  @media (max-width: 600px) {
     .share-wide { display: none; }
     .narrow-only { display: block; }
-  }
-  @media (max-width: 600px) {
     .tools { width: 100%; }
     .tools :global(.wrap) { flex: 1 1 100%; }
     .dialog { flex-direction: column; align-items: stretch; }

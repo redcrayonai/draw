@@ -606,7 +606,7 @@ describe('folders on the dashboard', () => {
     h.url = new URL('http://localhost/dashboard?workspace=1');
     const { container } = render(Page);
     expect(container.querySelector('.gallery')!.firstElementChild).toHaveTextContent('Payments');
-    expect(screen.getByRole('link', { name: /Payments/ })).toHaveTextContent('folder · 4 boards');
+    expect(screen.getByRole('link', { name: /Payments/ })).toHaveTextContent('folder · 3 boards'); // the branch add-3ds rides on checkout-flow
     expect(tile('orphan')).toBeInTheDocument();
     expect([tile('checkout-flow'), tile('ledger')].map(Boolean)).toEqual([false, false]);
   });
@@ -674,6 +674,19 @@ describe('folders on the dashboard', () => {
     await fireEvent.keyDown(within(dialog).getByRole('button', { name: 'close' }), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(share).toHaveFocus();
+  });
+
+  it('counts tiles in the facet chips and names folders only when there is one', () => {
+    seed();
+    h.url = new URL('http://localhost/dashboard?workspace=1&folder=2');
+    const { unmount } = render(Page);
+    // checkout-flow and its branch add-3ds: one tile
+    expect(screen.getByRole('button', { name: /^All/ })).toHaveTextContent(/^All\s*1$/);
+    unmount();
+    h.url = new URL('http://localhost/dashboard?workspace=1&folder=3');
+    render(Page);
+    expect(screen.getByText('1 board', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText(/0 folders/)).toBeNull();
   });
 
   it('says nothing about sharing when the folder chain grants nothing', () => {

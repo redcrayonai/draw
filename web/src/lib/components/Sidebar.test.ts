@@ -6,7 +6,7 @@ import { myBoard } from '$lib/test-rows';
 import { myFolders, boardFolders, boardTags, resetFolders } from '$lib/folders';
 vi.mock('$lib/stdb', async () => {
   const { writable } = await import('svelte/store');
-  return { myBoards: writable([]) };
+  return { myBoards: writable([]), architectureVersions: writable([]) };
 });
 import * as stdb from '$lib/stdb';
 import type { Writable } from 'svelte/store';
@@ -14,11 +14,13 @@ import type { MyBoard } from '$lib/boards';
 import Sidebar from './Sidebar.svelte';
 
 const boards = stdb.myBoards as unknown as Writable<MyBoard[]>;
+const versions = (stdb as unknown as { architectureVersions: Writable<unknown[]> }).architectureVersions;
 const ws = (id: bigint, name: string, role = 'owner', personal = false) => ({ id, name, personal, role, createdAt: new Timestamp(1n) });
 
 beforeEach(() => {
   resetWorkspaces();
   resetFolders();
+  versions.set([]);
   boards.set([myBoard({ boardId: 1n }), myBoard({ boardId: 2n }), myBoard({ boardId: 3n })]);
   myWorkspaces.set([ws(1n, 'Personal', 'owner', true), ws(2n, 'Acme'), ws(3n, 'Client', 'guest')]);
   boardPermissions.set(new Map([[2n, { boardId: 2n, workspaceId: 2n, role: 'editor', defaultRole: 'none', canEdit: true, canManage: false }]]));
@@ -86,6 +88,19 @@ describe('Sidebar', () => {
     expect(within(nav).getByRole('link', { name: /^All boards 1$/ })).not.toHaveAttribute('aria-current');
     expect(within(nav).getByRole('link', { name: 'Payments 1' })).toHaveAttribute('href', '/dashboard?workspace=2&folder=5');
     expect(within(nav).getByRole('link', { name: 'Checkout 1' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('counts tiles: a branch folded onto its base counts in no total', () => {
+    myFolders.set([{ id: 5n, workspaceId: 2n, parentId: 0n, name: 'Payments', defaultRole: 'none', role: 'editor' }]);
+    boardPermissions.set(new Map([2n, 3n].map(id => [id, { boardId: id, workspaceId: 2n, role: 'editor', defaultRole: 'none', canEdit: true, canManage: false }])));
+    // the module files a branch where its base is
+    boardFolders.set(new Map([[2n, 5n], [3n, 5n]]));
+    versions.set([{ boardId: 3n, historyId: 0n, index: 0, assertionMode: 'intent', baseBoardId: 2n, ref: '', sha: '', status: 'draft' }]);
+    render(Sidebar, { props: { theme: 'dark', ontoggle: () => {}, path: '/dashboard', workspace: '2' } });
+    expect(screen.getByRole('navigation', { name: 'Boards' })).toHaveTextContent(/All boards\s*2/);
+    const nav = screen.getByRole('navigation', { name: 'Workspaces' });
+    expect(within(nav).getByRole('link', { name: /^All boards 1$/ })).toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'Payments 1' })).toBeInTheDocument();
   });
 
   it('lists the tags in use, each linking to the boards that carry it', () => {

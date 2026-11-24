@@ -164,12 +164,18 @@ export function withoutAdmins(grants: FolderGrant[], members: MyWorkspaceMember[
   return grants.filter(g => !admins.has(g.member.toHexString()));
 }
 
-/** What a folder and every folder above it share, strongest role per audience, named by the nearest folder that grants. */
-export function sharedThrough(folders: MyFolder[], folderId: bigint, allGrants: FolderGrant[], teamGrants: FolderTeamGrant[], teams: WorkspaceTeam[], workspaceName: string, members: MyWorkspaceMember[] = []): { folder: MyFolder; text: string } | null {
+export const ABOVE = 'anyone with access to a folder above';
+/** True when the chain goes on above what this person can see: a folder they have no role on may share it too. */
+export const hiddenAbove = (chain: MyFolder[]) => chain.length > 0 && chain[0].parentId !== 0n;
+
+/** What a folder and every folder above it share, strongest role per audience, named by the nearest folder that grants.
+ * No folder when only a hidden folder above may share it. */
+export function sharedThrough(folders: MyFolder[], folderId: bigint, allGrants: FolderGrant[], teamGrants: FolderTeamGrant[], teams: WorkspaceTeam[], workspaceName: string, members: MyWorkspaceMember[] = []): { folder: MyFolder | undefined; text: string } | null {
   const grants = withoutAdmins(allGrants, members);
   const chain = folderPath(folders, folderId);
   const via = chain.findLast(f => grantsOn(f, grants, teamGrants));
-  if (!via) return null;
+  const hidden = hiddenAbove(chain);
+  if (!via) return hidden ? { folder: undefined, text: '' } : null;
   const ids = new Set(chain.map(f => f.id));
   const strongest = (into: Map<string, string>, key: string, role: string) => { if ((RANK[role] ?? 0) > (RANK[into.get(key) ?? ''] ?? 0)) into.set(key, role); };
   const everyone = new Map<string, string>(), byTeam = new Map<string, string>(), byPerson = new Map<string, string>();
@@ -183,5 +189,27 @@ export function sharedThrough(folders: MyFolder[], folderId: bigint, allGrants: 
     ...[...byTeam].map(([id, role]) => `${teamLabel(id)} can ${VERB[role]}`).sort((a, b) => a.localeCompare(b)),
     ...people.map(([role, n]) => `${n} ${n === 1 ? 'person' : 'people'} can ${VERB[role]}`),
   ];
-  return { folder: via, text: phrases.join(' · ') };
+  return { folder: via, text: [...phrases, ...(hidden ? [`and ${ABOVE}`] : [])].join(' · ') };
 }
+
+/** The folder page's line, or the board inspector's. */
+export const shareLine = (s: { folder: MyFolder | undefined; text: string }, on: 'folder' | 'board') =>
+  `${on === 'board' ? 'Also shared' : 'Shared'} through ${s.folder ? `${on === 'board' ? 'folder ' : ''}${s.folder.name}: ${s.text}` : 'a folder above'}`;
+
+export type Inherited = { role: string; folder: MyFolder };
+/** The strongest role each audience gets from the folders above `folderId` (not from it), named by the nearest folder giving it. */
+export function inheritedRoles(folders: MyFolder[], folderId: bigint, grants: FolderGrant[], teamGrants: FolderTeamGrant[]): { everyone?: Inherited; teams: Map<string, Inherited>; people: Map<string, Inherited> } {
+  const above = folderPath(folders, folderId).filter(f => f.id !== folderId);
+  const out = { everyone: undefined as Inherited | undefined, teams: new Map<string, Inherited>(), people: new Map<string, Inherited>() };
+  // root first, so on a tie the deeper (nearer) folder wins
+  const keep = (old: Inherited | undefined, role: string, folder: MyFolder) => ((RANK[role] ?? 0) > 0 && (RANK[role] ?? 0) >= (RANK[old?.role ?? ''] ?? 0) ? { role, folder } : old);
+  for (const f of above) {
+    out.everyone = keep(out.everyone, f.defaultRole, f);
+    for (const g of teamGrants) if (g.folderId === f.id) { const k = g.teamId.toString(), v = keep(out.teams.get(k), g.role, f); if (v) out.teams.set(k, v); }
+    for (const g of grants) if (g.folderId === f.id) { const k = g.member.toHexString(), v = keep(out.people.get(k), g.role, f); if (v) out.people.set(k, v); }
+  }
+  return out;
+}
+
+/** The boards a list shows as tiles: a branch whose base is in the list rides on the base. Every count counts these. */
+export const tilesOf = (boards: MyBoard[], versions: Map<bigint, ArchitectureVersion>) => withBranches(boards, versions).tiles;

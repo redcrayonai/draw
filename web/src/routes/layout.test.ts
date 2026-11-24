@@ -16,7 +16,7 @@ vi.mock('$lib/session', async () => {
 });
 vi.mock('$lib/stdb', async () => {
   const { writable } = await import('svelte/store');
-  return { stdbState: writable({ status: 'idle' }), identityHex: writable(''), myBoards: writable([]), getConn: () => ({ reducers: { ensurePersonalWorkspace: h.ensurePersonalWorkspace } }), connectAs: vi.fn(), disconnect: vi.fn(), joinAs: vi.fn() };
+  return { stdbState: writable({ status: 'idle' }), identityHex: writable(''), myBoards: writable([]), architectureVersions: writable([]), getConn: () => ({ reducers: { ensurePersonalWorkspace: h.ensurePersonalWorkspace } }), connectAs: vi.fn(), disconnect: vi.fn(), joinAs: vi.fn() };
 });
 
 import Layout from './+layout.svelte';

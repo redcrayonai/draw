@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { get } from 'svelte/store';
 import { Identity } from 'spacetimedb';
-import { attachFolders, resetFolders, myFolders, folderTree, folderPath, boardsIn, tagHue, tagCounts, audienceChange, folderCounts, withBranches, audienceNames, canAddTo, sharedThrough } from './folders';
+import { attachFolders, resetFolders, myFolders, folderTree, folderPath, boardsIn, tagHue, tagCounts, audienceChange, folderCounts, withBranches, audienceNames, canAddTo, sharedThrough, shareLine, inheritedRoles, tilesOf } from './folders';
 import { myBoard } from './test-rows';
 
 const folder = (id: bigint, parentId: bigint, name: string, defaultRole = 'none') => ({ id, workspaceId: 1n, parentId, name, defaultRole, role: 'manager' });
@@ -98,5 +98,38 @@ describe('folders', () => {
     const owner = [{ id: 1n, workspaceId: 1n, member: alice, role: 'owner', name: 'Alice' }, { id: 2n, workspaceId: 1n, member: bob, role: 'admin', name: 'Bob' }];
     expect(sharedThrough(fs, 1n, grants.slice(0, 2), [], teams, 'Acme', owner)).toBeNull();
     expect(sharedThrough(fs, 2n, grants, [], teams, 'Acme', owner)).toEqual({ folder: fs[1], text: '1 person can edit' });
+  });
+  it('says when a folder above, hidden from this person, may share it too', () => {
+    // Payments (id 1) is not visible: only Checkout and Refunds are
+    const fs = [folder(2n, 1n, 'Checkout'), folder(3n, 2n, 'Refunds')];
+    const bob = Identity.fromString('bb'.repeat(32));
+    const grants = [{ id: 1n, folderId: 2n, member: bob, role: 'viewer' }];
+    const withGrant = sharedThrough(fs, 3n, grants, [], [], 'Acme');
+    expect(withGrant).toEqual({ folder: fs[0], text: '1 person can view · and anyone with access to a folder above' });
+    expect(shareLine(withGrant!, 'folder')).toBe('Shared through Checkout: 1 person can view · and anyone with access to a folder above');
+    expect(shareLine(withGrant!, 'board')).toBe('Also shared through folder Checkout: 1 person can view · and anyone with access to a folder above');
+    const bare = sharedThrough(fs, 3n, [], [], [], 'Acme');
+    expect(bare).toEqual({ folder: undefined, text: '' });
+    expect(shareLine(bare!, 'folder')).toBe('Shared through a folder above');
+    expect(shareLine(bare!, 'board')).toBe('Also shared through a folder above');
+  });
+  it('gives each audience the strongest role inherited from the folders above, named by the nearest folder granting it', () => {
+    const alice = Identity.fromString('aa'.repeat(32)), bob = Identity.fromString('bb'.repeat(32));
+    const fs = [folder(1n, 0n, 'Payments', 'viewer'), folder(2n, 1n, 'Checkout'), folder(3n, 2n, 'Refunds', 'editor')];
+    const grants = [{ id: 1n, folderId: 1n, member: alice, role: 'editor' }, { id: 2n, folderId: 2n, member: alice, role: 'viewer' }, { id: 3n, folderId: 2n, member: bob, role: 'viewer' }, { id: 4n, folderId: 3n, member: bob, role: 'manager' }];
+    const teamGrants = [{ id: 1n, folderId: 1n, teamId: 5n, role: 'viewer' }, { id: 2n, folderId: 2n, teamId: 5n, role: 'viewer' }];
+    const got = inheritedRoles(fs, 3n, grants, teamGrants);
+    // Refunds' own grants are not inherited
+    expect(got.everyone).toEqual({ role: 'viewer', folder: fs[0] });
+    expect(got.people.get(alice.toHexString())).toEqual({ role: 'editor', folder: fs[0] });
+    expect(got.people.get(bob.toHexString())).toEqual({ role: 'viewer', folder: fs[1] });
+    expect(got.teams.get('5')).toEqual({ role: 'viewer', folder: fs[1] });
+    const top = inheritedRoles(fs, 1n, grants, teamGrants);
+    expect([top.everyone, top.people.size, top.teams.size]).toEqual([undefined, 0, 0]);
+  });
+  it('counts tiles: a branch folded onto its listed base is not a board of its own', () => {
+    const boards = [1n, 2n, 3n].map(boardId => myBoard({ boardId }));
+    const v = (boardId: bigint, baseBoardId: bigint) => ({ boardId, historyId: 0n, index: 0, assertionMode: 'intent', baseBoardId, ref: '', sha: '', status: 'draft' });
+    expect(tilesOf(boards, new Map([[2n, v(2n, 1n)], [3n, v(3n, 9n)]])).map(b => b.boardId)).toEqual([1n, 3n]);
   });
 });

@@ -3,9 +3,9 @@
   import { config } from '$lib/config';
   import type { Theme } from '$lib/theme';
   import { isDarkTheme } from '$shared/themes';
-  import { myBoards } from '$lib/stdb';
+  import { myBoards, architectureVersions } from '$lib/stdb';
   import { myWorkspaces, boardPermissions, managesWorkspace, settingsWorkspace } from '$lib/workspaces';
-  import { myFolders, boardFolders, boardTags, folderTree, folderCounts, tagCounts } from '$lib/folders';
+  import { myFolders, boardFolders, boardTags, folderTree, folderCounts, tagCounts, tilesOf } from '$lib/folders';
   import FolderTree from './FolderTree.svelte';
   import TagPill from './TagPill.svelte';
   import Badge from './Badge.svelte';
@@ -41,9 +41,11 @@
   const settings = $derived(path.startsWith('/workspaces') && path !== '/workspaces/new');
   // the workspace the page shows; settings pages fall back the way their content does
   const active = $derived(settings ? settingsWorkspace(workspace, $myWorkspaces)?.id.toString() ?? '' : path === '/dashboard' ? workspace : '');
+  // every count counts tiles, as the gallery shows them: a branch rides on its base
+  const tiles = $derived(tilesOf($myBoards, new Map($architectureVersions.map(v => [v.boardId, v]))));
   const counts = $derived.by(() => {
     const n = new Map<string, number>();
-    for (const board of $myBoards) {
+    for (const board of tiles) {
       const id = ($boardPermissions.get(board.boardId)?.workspaceId ?? 0n).toString();
       n.set(id, (n.get(id) ?? 0) + 1);
     }
@@ -55,7 +57,7 @@
   const href = (route: string, id: string) => appHref(`${route}?workspace=${id}`);
   const current = (route: string, id: string) => (path === route && active === id ? 'page' : undefined);
   const shownFolder = $derived(path === '/dashboard' && $myFolders.some(f => f.id.toString() === folder && f.workspaceId.toString() === active) ? folder : '');
-  const folderBoards = $derived(folderCounts($myBoards, $boardFolders, new Set($myFolders.map(f => f.id)), $myFolders));
+  const folderBoards = $derived(folderCounts(tiles, $boardFolders, new Set($myFolders.map(f => f.id)), $myFolders));
   const tags = $derived(tagCounts($myBoards, $boardTags));
 </script>
 
@@ -89,7 +91,7 @@
 
   <nav aria-label="Boards">
     <a class="row" href={appHref('/dashboard')} aria-current={path === '/dashboard' && !workspace ? 'page' : undefined}>
-      {@render icon('M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5H9z')}<span class="label">All boards</span> <span class="count num">{$myBoards.length}</span>
+      {@render icon('M2.5 2.5h4.5v4.5h-4.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5h-4.5zM9 9h4.5v4.5H9z')}<span class="label">All boards</span> <span class="count num">{tiles.length}</span>
     </a>
     {#if $myWorkspaces.length && counts.get('0')}
       <a class="row" href={href('/dashboard', '0')} aria-current={current('/dashboard', '0')}>

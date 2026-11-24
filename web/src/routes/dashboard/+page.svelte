@@ -26,7 +26,7 @@
   import { filterFeed } from '$lib/activity';
   import BoardCard from '$lib/components/BoardCard.svelte';
   import BoardTile from '$lib/components/BoardTile.svelte';
-  import { boardTags, folderTags, tagCounts, myFolders, boardFolders, folderGrants, folderTeamGrants, folderPath, boardsIn, folderCounts, withBranches, audienceChange, audienceNames, canAddTo, placedIn, withoutAdmins } from '$lib/folders';
+  import { boardTags, folderTags, tagCounts, myFolders, boardFolders, folderGrants, folderTeamGrants, folderPath, boardsIn, folderCounts, withBranches, audienceChange, audienceNames, canAddTo, placedIn, withoutAdmins, tilesOf } from '$lib/folders';
   import FolderHeader from '$lib/components/FolderHeader.svelte';
   import TagPill from '$lib/components/TagPill.svelte';
   import TagChip from '$lib/components/TagChip.svelte';
@@ -58,11 +58,11 @@
   // a workspace page lists one level: its folders first, then the boards filed there; All boards stays one flat list
   const listed = $derived(workspace ? boardsIn(scopedBoards, $boardFolders, visible, workspaceOf, workspace.id, folder?.id ?? 0n) : scopedBoards);
   const subfolders = $derived(workspace ? $myFolders.filter(f => f.workspaceId === workspace.id && (folder ? f.parentId === folder.id : !visible.has(f.parentId))).sort((a, b) => a.name.localeCompare(b.name)) : []);
-  const inFolder = $derived(folderCounts(scopedBoards, $boardFolders, visible, $myFolders));
+  const versionByBoard = $derived(new Map($architectureVersions.map((v) => [v.boardId, v])));
+  const inFolder = $derived(folderCounts(tilesOf(scopedBoards, versionByBoard), $boardFolders, visible, $myFolders));
   const folderHref = (id: bigint) => appHref(`/dashboard?workspace=${chosen}&folder=${id}`);
   const canFolder = $derived(!!workspace && canAddTo(folder, workspace.role) && path.length < 5);
   const canBoard = $derived(folder ? canAddTo(folder, workspace?.role ?? '') : true);
-  const facets = $derived(accessFacets(listed, []));
   let tagFilter = $state('');
   $effect.pre(() => { tagFilter = page.url.searchParams.get('tag') ?? ''; });
   const tagList = $derived(tagCounts(listed, $boardTags));
@@ -70,10 +70,10 @@
   const activeTag = $derived(tagList.some(t => t.tag === tagFilter) ? tagFilter : '');
   const shown = $derived(sortBoards(filterBoards(listed, query, facet), sort).filter(b => !activeTag || ($boardTags.get(b.boardId) ?? []).includes(activeTag)));
   const suggestions = $derived([...new Set([...$boardTags.values(), ...$folderTags.values()].flat())].sort());
-  const versionByBoard = $derived(new Map($architectureVersions.map((v) => [v.boardId, v])));
   const gallery = $derived(withBranches(shown, versionByBoard));
   // the count counts tiles: a branch folded onto its base is a line, not a board of its own
-  const tileCount = $derived(withBranches(listed, versionByBoard).tiles.length);
+  const tileCount = $derived(tilesOf(listed, versionByBoard).length);
+  const facets = $derived(accessFacets(tilesOf(listed, versionByBoard), []));
   const filtered = $derived(shown.length !== listed.length ? ` · ${gallery.tiles.length} shown` : '');
   const scope = $derived(chosen === '0' ? 'outside every workspace' : workspace ? `in ${workspace.name}` : '');
   // sessions an agent checkpointed in the last hour, newest first; the minute tick ages them on a quiet tab
@@ -173,7 +173,7 @@
     <FolderHeader
       {workspace}
       {path}
-      count={`${plural(tileCount, 'board')}${folder || subfolders.length ? ` · ${plural(subfolders.length, 'folder')}` : scope ? ` ${scope}` : ''}${filtered}`}
+      count={`${plural(tileCount, 'board')}${subfolders.length ? ` · ${plural(subfolders.length, 'folder')}` : scope && !folder ? ` ${scope}` : ''}${filtered}`}
       {canBoard}
       {canFolder}
       disabled={$stdbState.status !== 'live'}

@@ -8,7 +8,7 @@
   import { WEB_PARTS } from '$lib/plugin-mounts';
   import TagEditor from './TagEditor.svelte';
   import MoveToFolderDialog from './MoveToFolderDialog.svelte';
-  import { folderPath, sharedThrough, folderGrants, folderTeamGrants, type MyFolder } from '$lib/folders';
+  import { folderPath, sharedThrough, shareLine, folderGrants, folderTeamGrants, type MyFolder } from '$lib/folders';
   import { workspaceMembers, workspaceTeams } from '$lib/workspaces';
   import Badge from './Badge.svelte';
   import Button from './Button.svelte';
@@ -179,7 +179,7 @@
   {#if ontags && (tags.length > 0 || permission?.canEdit)}
     <div class="tags"><span class="label">Tags</span><TagEditor {tags} {suggestions} disabled={disabled || !permission?.canEdit} onchange={ontags} /></div>
   {/if}
-  {#if inherited}<p class="inherited">Also shared through folder {inherited.folder.name}: {inherited.text}</p>{/if}
+  {#if inherited}<p class="inherited">{shareLine(inherited, 'board')}</p>{/if}
 
   {#if manager && !version && (onrename || ondelete)}
     <div class="manage">

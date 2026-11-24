@@ -11,7 +11,7 @@ import FolderAccess from './FolderAccess.svelte';
 const me = new Identity('aa'.repeat(32)), bob = new Identity('bb'.repeat(32)), stranger = new Identity('cc'.repeat(32));
 const folder = (id: bigint, parentId: bigint, name: string, role: string, defaultRole = 'none') => ({ id, workspaceId: 4n, parentId, name, defaultRole, role });
 const workspace = (personal = false, role = 'owner') => ({ id: 4n, name: 'Acme Architecture', personal, role, createdAt: new Timestamp(1n) });
-const payments = folder(1n, 0n, 'Payments', 'manager', 'viewer');
+let payments = folder(1n, 0n, 'Payments', 'manager');
 const seed = (personal = false) => {
   myWorkspaces.set([workspace(personal)]);
   workspaceMembers.set([{ id: 1n, workspaceId: 4n, member: me, role: 'owner', name: 'Me' }, { id: 2n, workspaceId: 4n, member: bob, role: 'member', name: 'Bob' }]);
@@ -22,12 +22,15 @@ const open = (role: string, onclose = vi.fn()) => {
   render(FolderAccess, { props: { folder: checkout, path: [payments, checkout], onclose } });
   return onclose;
 };
-beforeEach(() => { resetWorkspaces(); resetFolders(); vi.clearAllMocks(); seed(); });
+beforeEach(() => { resetWorkspaces(); resetFolders(); vi.clearAllMocks(); payments = folder(1n, 0n, 'Payments', 'manager'); seed(); });
+const options = (select: HTMLElement) => [...select.querySelectorAll('option')].map(o => o.textContent);
 
 describe('FolderAccess', () => {
   it('lets a manager set and clear workspace, team and person access on this folder', async () => {
     open('manager');
     const everyone = screen.getByRole('combobox', { name: 'Workspace members' });
+    expect(options(everyone)).toEqual(['No access from this folder', 'Everyone can view', 'Everyone can edit']);
+    expect(options(screen.getByRole('combobox', { name: 'Folder role for Bob' }))).toEqual(['No access from this folder', 'viewer', 'editor', 'manager']);
     await fireEvent.change(everyone, { target: { value: 'viewer' } });
     expect(h.setFolderAccess).toHaveBeenLastCalledWith({ folderId: 2n, role: 'viewer' });
     await fireEvent.change(everyone, { target: { value: 'none' } });
@@ -79,6 +82,7 @@ describe('FolderAccess', () => {
   });
 
   it('lists grants from folders above under their folder, linked and not editable', () => {
+    payments = folder(1n, 0n, 'Payments', 'manager', 'viewer');
     folderTeamGrants.set([{ id: 1n, folderId: 1n, teamId: 5n, role: 'editor' }]);
     open('manager');
     const above = screen.getByRole('group', { name: 'From folder Payments' });
@@ -102,5 +106,53 @@ describe('FolderAccess', () => {
     expect(onclose).toHaveBeenCalledOnce();
     await fireEvent.click(screen.getByRole('button', { name: 'close' }));
     expect(onclose).toHaveBeenCalledTimes(2);
+  });
+
+  it('never suggests inherited access can be narrowed: it names it and offers only stronger roles', () => {
+    payments = folder(1n, 0n, 'Payments', 'manager', 'viewer');
+    folderTeamGrants.set([{ id: 1n, folderId: 1n, teamId: 5n, role: 'editor' }]);
+    folderGrants.set([{ id: 1n, folderId: 1n, member: bob, role: 'viewer' }]);
+    open('manager');
+    const here = screen.getByRole('group', { name: 'Shared on Checkout' });
+    const everyone = within(here).getByRole('combobox', { name: 'Workspace members' });
+    const team = within(here).getByRole('combobox', { name: 'Folder role for team Platform' });
+    const person = within(here).getByRole('combobox', { name: 'Folder role for Bob' });
+    expect(options(everyone)).toEqual(['No extra access here', 'Everyone can edit']);
+    expect(options(team)).toEqual(['No extra access here', 'manager']);
+    expect(options(person)).toEqual(['No extra access here', 'editor', 'manager']);
+    for (const select of [everyone, team, person]) expect(options(select).join('|')).not.toMatch(/Only the people|No team grant|No individual grant|No access/);
+    expect(within(here).getByText('can edit through Payments')).toBeInTheDocument();
+    expect(within(here).getAllByText('can view through Payments')).toHaveLength(2);
+  });
+
+  it('shows text, not a control, when the inherited role is already the strongest one', () => {
+    payments = folder(1n, 0n, 'Payments', 'manager', 'editor');
+    folderTeamGrants.set([{ id: 1n, folderId: 1n, teamId: 5n, role: 'manager' }]);
+    open('manager');
+    const here = screen.getByRole('group', { name: 'Shared on Checkout' });
+    expect(within(here).queryByRole('combobox', { name: 'Workspace members' })).toBeNull();
+    expect(within(here).queryByRole('combobox', { name: 'Folder role for team Platform' })).toBeNull();
+    expect(within(here).getByText('can manage through Payments')).toBeInTheDocument();
+    expect(within(here).getAllByText('can edit through Payments').length).toBeGreaterThan(0);
+  });
+
+  it('shows that owners and admins manage every folder instead of a role control', () => {
+    open('manager');
+    expect(screen.queryByRole('combobox', { name: 'Folder role for Me' })).toBeNull();
+    expect(screen.getByText('manages every folder')).toBeInTheDocument();
+  });
+
+  it('lists two people with the same name and role without a clash', () => {
+    const sam1 = new Identity('d1'.repeat(32)), sam2 = new Identity('d2'.repeat(32));
+    workspaceMembers.update(ms => [...ms, { id: 3n, workspaceId: 4n, member: sam1, role: 'member', name: 'Sam' }, { id: 4n, workspaceId: 4n, member: sam2, role: 'member', name: 'Sam' }]);
+    folderGrants.set([{ id: 1n, folderId: 2n, member: sam1, role: 'viewer' }, { id: 2n, folderId: 2n, member: sam2, role: 'viewer' }]);
+    open('viewer');
+    expect(screen.getAllByText('Sam · can view')).toHaveLength(2);
+  });
+
+  it('says a folder above this person cannot see may share it too', () => {
+    const checkout = folder(2n, 1n, 'Checkout', 'viewer');
+    render(FolderAccess, { props: { folder: checkout, path: [checkout], onclose: vi.fn() } });
+    expect(screen.getByRole('group', { name: 'From a folder above' })).toHaveTextContent(/anyone with access to a folder above/i);
   });
 });

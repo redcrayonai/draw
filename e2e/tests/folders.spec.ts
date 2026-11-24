@@ -4,7 +4,8 @@ import { test, expect } from '../fixtures';
 test('a shared folder gives a member its boards live, and moving a board out takes them away', async ({ account, stack }) => {
   test.setTimeout(150_000);
   const dashboard = await stack.startDashboard();
-  const owner = await account();
+  const ownerToken = stack.accountToken();
+  const owner = await account(ownerToken);
   const member = await account();
   const errors: string[] = [];
   owner.on('pageerror', error => errors.push(error.message));
@@ -53,11 +54,15 @@ test('a shared folder gives a member its boards live, and moving a board out tak
   await card.getByRole('form', { name: 'Add tag' }).getByRole('button', { name: 'add', exact: true }).click();
   await expect(card.getByRole('button', { name: 'Remove tag pci' })).toBeVisible();
 
-  // The member is in the workspace but not in the folder.
+  // The member is in the workspace but not in the folder. A board every member sees at the workspace root
+  // shows their list has loaded before the absence of card-vault means anything.
+  await stack.callReducer(ownerToken, 'create_workspace_board', [workspace.id, 'roadmap', 'folders-roadmap']);
+  const roadmap = (await stack.sql("SELECT * FROM board WHERE name = 'roadmap'"))[0];
+  await stack.callReducer(ownerToken, 'set_workspace_board_access', [roadmap.id, 'viewer']);
   await member.goto(`${dashboard}/dashboard`);
   const workspaces = member.getByRole('navigation', { name: 'Workspaces' });
   await workspaces.getByRole('button', { name: /Folder Journey/ }).click();
-  await expect(workspaces.getByRole('link', { name: /^All boards/ })).toBeVisible();
+  await expect(member.getByRole('button', { name: 'Details for roadmap', exact: true })).toBeVisible();
   const tile = member.getByRole('button', { name: 'Details for card-vault', exact: true });
   await expect(tile).toHaveCount(0);
   await expect(workspaces.getByRole('link', { name: /^Payments/ })).toHaveCount(0);
@@ -66,16 +71,15 @@ test('a shared folder gives a member its boards live, and moving a board out tak
   await owner.goto(page(payments));
   // the creator's own manager grant shares nothing an owner does not already have
   await expect(owner.getByText(/Shared through/)).toHaveCount(0);
-  // at this width the header has no room for the button, so "share folder" sits in "folder actions"
-  await expect(owner.getByRole('button', { name: 'share folder', exact: true })).toBeHidden();
-  await owner.getByRole('button', { name: 'folder actions', exact: true }).click();
-  await owner.getByRole('button', { name: 'share folder', exact: true }).click();
+  const share = owner.getByRole('button', { name: 'share folder', exact: true });
+  await share.click();
   const dialog = owner.getByRole('dialog', { name: 'Share Payments' });
-  await dialog.locator('label.workspace-row', { hasText: '· member' }).getByRole('combobox').selectOption('viewer');
+  // both accounts are named Test account; the owner's row has no control (owners manage every folder)
+  await dialog.getByRole('combobox', { name: 'Folder role for Test account', exact: true }).selectOption('viewer');
   await expect(owner.getByText('Shared through Payments: 1 person can view')).toBeVisible();
   await owner.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await expect(owner.getByRole('button', { name: 'folder actions', exact: true })).toBeFocused();
+  await expect(share).toBeFocused();
 
   // Live on the member's open page: the tree, the board and its pill.
   await expect(workspaces.getByRole('link', { name: /^Payments/ })).toBeVisible();
@@ -90,7 +94,8 @@ test('a shared folder gives a member its boards live, and moving a board out tak
   await owner.getByRole('button', { name: 'Details for card-vault', exact: true }).click();
   await card.getByRole('button', { name: 'move to folder', exact: true }).click();
   await card.getByRole('radio', { name: 'Workspace root' }).check();
-  await expect(card.getByRole('status')).toContainText('Loses access: ');
+  // the member alone: the owner keeps every board, so a second "Test account" here would be the owner
+  await expect(card.getByRole('status')).toHaveText('Loses access: Test account');
   await card.getByRole('button', { name: 'move', exact: true }).click();
   await expect(tile).toHaveCount(0);
   await expect(member.getByTestId('board-card')).toHaveCount(0);
