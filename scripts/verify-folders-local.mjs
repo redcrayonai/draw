@@ -672,7 +672,27 @@ test('a member with no access sees neither the folder nor its grants nor its tag
   await ok(owner, 'grant_agent_board', [B, id(a)]);
   const assigned = await call(owner, 'set_workspace_member', [W, id(a), 'member']);
   assert.ok([200, 530].includes(assigned.status), `agent membership: ${assigned.status} ${assigned.text}`);
-  for (const [label, who] of [['member', m], ['other workspace', other], ['agent', a], ['service account', service]]) {
+  // A member who held the folder until their account was disabled, and a workspace machine that edits every board.
+  const d = person();
+  await member(owner, W, d);
+  await ok(owner, 'set_folder_member', [F, id(d), 'manager']);
+  await ok(service, 'deactivate_workspace_identity', [id(d)]);
+  const machineName = named('folder-machine');
+  await ok(owner, 'create_workspace_service_account', [W, machineName, 'editor', true, []]);
+  const sa = (await rows(owner, 'my_workspace_service_accounts')).find(row => row.name === machineName);
+  const keyId = token();
+  await ok(owner, 'create_workspace_api_key', [sa.id, keyId, randomBytes(32).toString('hex'), named('key'), 'editor', true, [], { none: [] }]);
+  const machine = as(OURS, `machine:${keyId}`, { aud: 'redcrayon-db' });
+  assert.ok((await where(machine, 'visible_board', 'id', B)).length > 0, 'the machine reads the board');
+  for (const [label, who] of [['disabled account', d], ['workspace machine', machine]]) {
+    await denied(who, 'rename_folder', [F, named(label)], /folder rule: sign in with a human account/);
+    await denied(who, 'create_folder', [W, F, named(label)], /folder rule: sign in with a human account/);
+    await denied(who, 'move_board_to_folder', [B, 0], /folder rule: sign in with a human account/);
+    await denied(who, 'set_folder_member', [F, id(m), 'viewer'], /folder rule: sign in with a human account/);
+    await denied(who, 'set_folder_tags', [F, [label]], /folder rule: sign in with a human account/);
+    await denied(who, 'set_board_tags', [B, [label]], /tag rule: sign in with a human account/);
+  }
+  for (const [label, who] of [['member', m], ['other workspace', other], ['agent', a], ['service account', service], ['disabled account', d], ['workspace machine', machine]]) {
     assert.equal((await where(who, 'my_folders', 'id', F)).length, 0, `${label}: folder`);
     assert.equal((await where(who, 'my_folder_grants', 'folder_id', F)).length, 0, `${label}: grants`);
     assert.equal((await where(who, 'my_folder_team_grants', 'folder_id', F)).length, 0, `${label}: team grants`);
