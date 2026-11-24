@@ -44,7 +44,7 @@
     folders?: MyFolder[];
     /** where the board is filed; 0n = the workspace root */
     folderId?: bigint;
-    change?: (to: bigint) => { gains: string[]; loses: string[] };
+    change?: (to: bigint) => { gains: string[]; loses: string[]; stronger: string[]; weaker: string[] };
     /** rejects with the reducer's sentence; no Folder row without it */
     onmove?: (to: bigint) => Promise<void>;
     /** false for a workspace guest, who cannot file at the root */
@@ -163,13 +163,16 @@
   </dl>
 
   {#if native && onmove}
-    <div class="tags">
-      <span class="label">Folder</span>
-      <span class="path">{folderId ? folderPath(folders, folderId).map(f => f.name).join(' / ') : 'Workspace root'}</span>
-    </div>
+    <!-- no visible folder may mean one this person cannot see: only a manager, who sees the chain, reads the root -->
+    {#if folderId || manager}
+      <div class="tags">
+        <span class="label">Folder</span>
+        <span class="path">{folderId ? folderPath(folders, folderId).map(f => f.name).join(' / ') : 'Workspace root'}</span>
+      </div>
+    {/if}
     {#if manager && !branch}
       {#if moving}
-        <MoveToFolderDialog {board} {folders} current={folderId} change={change ?? (() => ({ gains: [], loses: [] }))} {onmove} {root} onclose={() => (moving = false)} />
+        <MoveToFolderDialog subject={{ kind: 'board', id: board.boardId, name: board.name }} {folders} current={folderId} change={change ?? (() => ({ gains: [], loses: [], stronger: [], weaker: [] }))} {onmove} {root} history={version?.assertionMode === 'fact' && version.historyId !== 0n} onclose={() => (moving = false)} />
       {:else}
         <div><Button {disabled} onclick={() => (moving = true)}>move to folder</Button></div>
       {/if}

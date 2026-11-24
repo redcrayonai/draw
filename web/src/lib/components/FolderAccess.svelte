@@ -1,7 +1,7 @@
 <script lang="ts">
   import { callReducer } from '$lib/reducer';
   import { appHref } from '$lib/boards';
-  import { folderGrants, folderTeamGrants, grantsOn, inheritedRoles, hiddenAbove, ABOVE, type Inherited, type MyFolder } from '$lib/folders';
+  import { folderGrants, folderTeamGrants, grantsOn, inheritedRoles, hiddenAbove, ABOVE, RANK, type Inherited, type MyFolder } from '$lib/folders';
   import { myWorkspaces, workspaceMembers, workspaceTeams, memberLabel } from '$lib/workspaces';
   import Button from './Button.svelte';
   let { folder, path, disabled = false, onclose }: {
@@ -13,7 +13,6 @@
   } = $props();
   const workspace = $derived($myWorkspaces.find(w => w.id === folder.workspaceId));
   const manager = $derived(folder.role === 'manager');
-  const RANK: Record<string, number> = { viewer: 1, editor: 2, manager: 3 };
   const can: Record<string, string> = { viewer: 'can view', editor: 'can edit', manager: 'can manage' };
   const PERSON: [string, string][] = [['viewer', 'viewer'], ['editor', 'editor'], ['manager', 'manager']];
   const EVERYONE: [string, string][] = [['viewer', 'Everyone can view'], ['editor', 'Everyone can edit']];

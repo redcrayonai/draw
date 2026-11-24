@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { get } from 'svelte/store';
 import { Identity } from 'spacetimedb';
-import { attachFolders, resetFolders, myFolders, folderTree, folderPath, boardsIn, tagHue, tagCounts, audienceChange, folderCounts, withBranches, audienceNames, canAddTo, sharedThrough, shareLine, inheritedRoles, tilesOf } from './folders';
+import { attachFolders, resetFolders, myFolders, folderTree, folderPath, boardsIn, tagHue, tagCounts, audienceChange, folderCounts, withBranches, audienceNames, canAddTo, sharedThrough, shareLine, inheritedRoles, tilesOf, changeLines, moveTargets, everyoneThrough, RANK } from './folders';
 import { myBoard } from './test-rows';
 
 const folder = (id: bigint, parentId: bigint, name: string, defaultRole = 'none') => ({ id, workspaceId: 1n, parentId, name, defaultRole, role: 'manager' });
@@ -48,8 +48,51 @@ describe('folders', () => {
     const fs = [folder(1n, 0n, 'x'), folder(2n, 0n, 'y', 'viewer'), folder(3n, 2n, 'y2')];
     const grants = [{ id: 1n, folderId: 1n, member: alice, role: 'editor' }];
     const teams = [{ id: 1n, folderId: 3n, teamId: 5n, role: 'viewer' }];
-    expect(audienceChange(1n, 3n, fs, grants, teams)).toEqual({ gains: ['everyone', 'team:5'], loses: [`member:${alice.toHexString()}`] });
+    expect(audienceChange(1n, 3n, fs, grants, teams)).toEqual({ gains: ['everyone', 'team:5'], loses: [`member:${alice.toHexString()}`], stronger: [], weaker: [] });
     expect(audienceChange(0n, 1n, fs, grants, teams).gains).toEqual([`member:${alice.toHexString()}`]);
+  });
+  it('names a folder above, hidden from the mover, as gaining or losing access', () => {
+    // Payments (1) is hidden: the mover edits only Checkout (2) inside it, and Platform (3) at the top
+    const fs = [{ ...folder(2n, 1n, 'Checkout'), role: 'editor' }, folder(3n, 0n, 'Platform')];
+    const into = audienceChange(0n, 2n, fs, [], []);
+    expect(into).toEqual({ gains: ['above'], loses: [], stronger: [], weaker: [] });
+    expect(changeLines(into, [], [], 'Acme').gains).toEqual(['anyone with access to a folder above']);
+    expect(audienceChange(2n, 3n, fs, [], []).loses).toEqual(['above']);
+  });
+  it('says which audiences get a stronger or weaker role, and nothing for an unchanged move', () => {
+    const fs = [folder(1n, 0n, 'View'), folder(2n, 0n, 'Manage'), folder(3n, 0n, 'Also view')];
+    const teamGrants = [{ id: 1n, folderId: 1n, teamId: 5n, role: 'viewer' }, { id: 2n, folderId: 2n, teamId: 5n, role: 'manager' }, { id: 3n, folderId: 3n, teamId: 5n, role: 'viewer' }];
+    const teams = [{ id: 5n, workspaceId: 1n, name: 'Platform' }];
+    const up = audienceChange(1n, 2n, fs, [], teamGrants);
+    expect(up).toEqual({ gains: [], loses: [], stronger: [{ key: 'team:5', from: 'viewer', to: 'manager' }], weaker: [] });
+    expect(changeLines(up, [], teams, 'Acme')).toEqual({ gains: [], loses: [], stronger: ['Platform team (view → manage)'], weaker: [] });
+    expect(changeLines(audienceChange(2n, 1n, fs, [], teamGrants), [], teams, 'Acme').weaker).toEqual(['Platform team (manage → view)']);
+    expect(audienceChange(1n, 3n, fs, [], teamGrants)).toEqual({ gains: [], loses: [], stronger: [], weaker: [] });
+  });
+  it('compares a moved folder by the chain above it, its own grants moving with it', () => {
+    const fs = [folder(1n, 0n, 'Shared', 'viewer'), folder(2n, 1n, 'Moved', 'editor'), folder(3n, 0n, 'Quiet')];
+    expect(audienceChange(2n, 3n, fs, [], [], true)).toEqual({ gains: [], loses: ['everyone'], stronger: [], weaker: [] });
+    expect(audienceChange(2n, 0n, fs, [], [], true).loses).toEqual(['everyone']);
+    // its parent is hidden: that folder above may lose access
+    expect(audienceChange(2n, 3n, fs.slice(1), [], [], true).loses).toEqual(['above']);
+  });
+  it('offers a folder every folder it may move into: never itself, its subtree, or past five levels', () => {
+    const f = (id: bigint, parentId: bigint, role = 'manager') => ({ ...folder(id, parentId, `f${id}`), role });
+    // 1 > 2 > 3 > 4 is four deep; 5 holds 6 (two deep); 7 is viewer only
+    const fs = [f(1n, 0n), f(2n, 1n), f(3n, 2n), f(4n, 3n), f(5n, 0n), f(6n, 5n), f(7n, 0n, 'viewer'), f(8n, 0n, 'editor')];
+    expect(moveTargets(fs, true)).toEqual([0n, 1n, 2n, 3n, 4n, 5n, 6n, 8n]);
+    expect(moveTargets(fs, false)).toEqual([1n, 2n, 3n, 4n, 5n, 6n, 8n]);
+    // 5's subtree is two deep: into 3 (depth 3) makes five, into 4 (depth 4) six
+    expect(moveTargets(fs, true, 5n)).toEqual([0n, 1n, 2n, 3n, 8n]);
+    // 2's subtree is three deep; its current parent 1 stays on the list (the dialog leaves it out)
+    expect(moveTargets(fs, false, 2n)).toEqual([1n, 5n, 6n, 8n]);
+  });
+  it('finds the strongest role a folder chain gives everyone, named by the nearest folder giving it', () => {
+    const fs = [folder(1n, 0n, 'Payments', 'editor'), folder(2n, 1n, 'Checkout', 'viewer'), folder(3n, 2n, 'Refunds', 'editor')];
+    expect(everyoneThrough(fs.slice(0, 2))).toEqual({ role: 'editor', folder: fs[0] });
+    expect(everyoneThrough(fs)).toEqual({ role: 'editor', folder: fs[2] });
+    expect(everyoneThrough([folder(4n, 0n, 'Quiet')])).toBeUndefined();
+    expect(RANK.manager).toBeGreaterThan(RANK.editor);
   });
   it('attachFolders does nothing when the server has no folder views', () => {
     expect(() => attachFolders({ db: {} } as never, () => false)).not.toThrow();
@@ -74,7 +117,8 @@ describe('folders', () => {
     const members = [{ id: 1n, workspaceId: 1n, member: alice, role: 'member', name: 'Alice' }, { id: 2n, workspaceId: 1n, member: bob, role: 'member', name: '' }];
     const teams = [{ id: 5n, workspaceId: 1n, name: 'Platform' }];
     expect(audienceNames(['everyone', `member:${alice.toHexString()}`, `member:${bob.toHexString()}`, 'team:5'], members, teams, 'Acme'))
-      .toEqual(['everyone in Acme', 'Alice', `Member ${bob.toHexString().slice(-8)}`, 'Platform']);
+      .toEqual(['everyone in Acme', 'Alice', `Member ${bob.toHexString().slice(-8)}`, 'Platform team']);
+    expect(audienceNames(['above', 'team:6'], members, teams, 'Acme')).toEqual(['anyone with access to a folder above', 'team 6']);
   });
   it('lets a full member add at the top level and a folder editor inside it', () => {
     const f = (role: string) => ({ ...folder(1n, 0n, 'x'), role });

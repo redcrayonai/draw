@@ -320,7 +320,20 @@ describe('BoardCard tags row', () => {
 describe('BoardCard folder row', () => {
   const perm = (canManage: boolean) => ({ boardId: 1n, workspaceId: 4n, role: canManage ? 'manager' : 'editor', defaultRole: 'none', canEdit: true, canManage });
   const folders = [{ id: 1n, workspaceId: 4n, parentId: 0n, name: 'Payments', defaultRole: 'none', role: 'manager' }, { id: 2n, workspaceId: 4n, parentId: 1n, name: 'Checkout', defaultRole: 'none', role: 'manager' }];
-  const base = { board: myBoard({ access: 'team' }), folders, folderId: 2n, change: () => ({ gains: [], loses: [] }), onmove: vi.fn() };
+  const base = { board: myBoard({ access: 'team' }), folders, folderId: 2n, change: () => ({ gains: [], loses: [], stronger: [], weaker: [] }), onmove: vi.fn() };
+  it('names the workspace root only to a board manager: another viewer may not see the board\'s folder', () => {
+    const { unmount } = render(BoardCard, { props: { ...base, folderId: 0n, permission: perm(true) } });
+    expect(screen.getByText('Workspace root')).toBeInTheDocument();
+    unmount();
+    render(BoardCard, { props: { ...base, folderId: 0n, permission: perm(false) } });
+    expect(screen.queryByText('Workspace root')).toBeNull();
+    expect(screen.queryByText('Folder')).toBeNull();
+  });
+  it('tells the move dialog a snapshot moves with its history', async () => {
+    render(BoardCard, { props: { ...base, permission: perm(true), version: { boardId: 1n, historyId: 7n, index: 0, assertionMode: 'fact', baseBoardId: 0n, ref: 'main', sha: 'a'.repeat(40), status: 'published' } } });
+    await fireEvent.click(screen.getByRole('button', { name: 'move to folder' }));
+    expect(screen.getByText(/the whole history and its branches move with it/)).toBeInTheDocument();
+  });
   it('shows the path and lets a manager open the move dialog', async () => {
     render(BoardCard, { props: { ...base, permission: perm(true) } });
     expect(screen.getByText('Payments / Checkout')).toBeInTheDocument();

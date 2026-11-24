@@ -1,20 +1,23 @@
 <script lang="ts">
-  import { folderPath, type MyFolder } from '$lib/folders';
-  import type { MyBoard } from '$lib/boards';
+  import { folderPath, moveTargets, type MyFolder } from '$lib/folders';
   import Button from './Button.svelte';
-  let { board, folders, current, change, onmove, onclose, root = true }: {
-    board: MyBoard;
-    /** the folders of the board's workspace */
+  type Lines = { gains: string[]; loses: string[]; stronger: string[]; weaker: string[] };
+  let { subject, folders, current, change, onmove, onclose, root = true, history = false }: {
+    /** what moves: a board, or a folder with everything inside it */
+    subject: { kind: 'board' | 'folder'; id: bigint; name: string };
+    /** the folders of the subject's workspace */
     folders: MyFolder[];
-    /** where the board is now; 0n = the workspace root */
+    /** where the subject is now; 0n = the workspace root */
     current: bigint;
-    /** names who gains and who loses access by a move to `to` */
-    change: (to: bigint) => { gains: string[]; loses: string[] };
+    /** who gains and loses access, and whose role changes, by a move to `to` */
+    change: (to: bigint) => Lines;
     /** rejects with the reducer's sentence */
     onmove: (to: bigint) => Promise<void>;
     onclose: () => void;
     /** false for a workspace guest, who cannot file at the root */
     root?: boolean;
+    /** the board is a snapshot of an imported history */
+    history?: boolean;
   } = $props();
   const id = $props.id();
   let to = $state('');
@@ -22,12 +25,11 @@
   let error = $state('');
   let form = $state<HTMLFormElement>();
   $effect(() => form?.querySelector('input')?.focus()); // opening the dialog is asking to choose
-  const label = (folderId: bigint) => folderPath(folders, folderId).map(f => f.name).join(' / ');
-  // the module takes a board into a folder from its editors and managers; the root from any full member
-  const options = $derived([
-    ...(root ? [{ id: 0n, label: 'Workspace root' }] : []),
-    ...folders.filter(f => f.role === 'editor' || f.role === 'manager').map(f => ({ id: f.id, label: label(f.id) })).sort((a, b) => a.label.localeCompare(b.label)),
-  ].filter(o => o.id !== current));
+  const label = (folderId: bigint) => (folderId ? folderPath(folders, folderId).map(f => f.name).join(' / ') : 'Workspace root');
+  // the module's destinations: the root for any full member, a folder for its editors and managers
+  const options = $derived(moveTargets(folders, root, subject.kind === 'folder' ? subject.id : undefined)
+    .filter(o => o !== current).map(o => ({ id: o, label: label(o) }))
+    .sort((a, b) => (a.id === 0n ? -1 : b.id === 0n ? 1 : a.label.localeCompare(b.label))));
   const delta = $derived(to === '' ? null : change(BigInt(to)));
   const esc = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) { e.stopPropagation(); onclose(); } };
 
@@ -48,20 +50,24 @@
 </script>
 
 <!-- Escape on any control cancels, as in NewBoardDialog -->
-<form bind:this={form} class="dialog" aria-label={`Move ${board.name} to a folder`} onsubmit={submit}>
+<form bind:this={form} class="dialog" aria-label={`Move ${subject.name} to a folder`} onsubmit={submit}>
   <fieldset disabled={busy}>
     <legend>Move to</legend>
     {#each options as o (o.id)}
       <label><input type="radio" name={id} value={o.id.toString()} bind:group={to} onkeydown={esc} />{o.label}</label>
     {:else}
-      <p class="quiet">There is no folder you can add boards to.</p>
+      <p class="quiet">{subject.kind === 'folder' ? 'There is no folder you can move this folder to.' : 'There is no folder you can add boards to.'}</p>
     {/each}
   </fieldset>
+  {#if history}<p class="quiet">This board is a snapshot of an imported history: the whole history and its branches move with it.</p>{/if}
   {#if delta}
     <div class="delta" role="status">
       {#if delta.gains.length}<p>Gains access: {delta.gains.join(', ')}</p>{/if}
       {#if delta.loses.length}<p>Loses access: {delta.loses.join(', ')}</p>{/if}
-      {#if !delta.gains.length && !delta.loses.length}<p>No change in who can open this board</p>{/if}
+      {#if delta.stronger.length}<p>Stronger access: {delta.stronger.join(', ')}</p>{/if}
+      {#if delta.weaker.length}<p>Weaker access: {delta.weaker.join(', ')}</p>{/if}
+      <!-- a hidden folder above either end is a gain or a loss, so this line never hides one -->
+      {#if !delta.gains.length && !delta.loses.length && !delta.stronger.length && !delta.weaker.length}<p>No change in who can open this {subject.kind}</p>{/if}
     </div>
   {/if}
   <div class="actions">

@@ -100,17 +100,32 @@ export function tagCounts(boards: MyBoard[], tags: Map<bigint, string[]>): { tag
   return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 
-export function audienceChange(from: bigint, to: bigint, folders: MyFolder[], grants: FolderGrant[], teamGrants: FolderTeamGrant[]): { gains: string[]; loses: string[] } {
-  const reach = (folderId: bigint) => {
-    const chain = new Set(folderPath(folders, folderId).map(f => f.id));
-    const keys = new Set<string>();
-    if (folderPath(folders, folderId).some(f => f.defaultRole !== 'none')) keys.add('everyone');
-    for (const g of grants) if (chain.has(g.folderId)) keys.add(`member:${g.member.toHexString()}`);
-    for (const g of teamGrants) if (chain.has(g.folderId)) keys.add(`team:${g.teamId}`);
-    return keys;
+export type RoleChange = { key: string; from: string; to: string };
+export type AudienceChange = { gains: string[]; loses: string[]; stronger: RoleChange[]; weaker: RoleChange[] };
+/** Who reaches a board (or, with `self`, the folder `from` and all inside it) after a move from `from` to `to`, by the strongest role each audience gets.
+ * A folder above the visible chain may share it too: the key 'above' gains or loses. */
+export function audienceChange(from: bigint, to: bigint, folders: MyFolder[], grants: FolderGrant[], teamGrants: FolderTeamGrant[], self = false): AudienceChange {
+  const reach = (path: MyFolder[], hidden: boolean) => {
+    const ids = new Set(path.map(f => f.id));
+    const roles = new Map<string, string>();
+    const add = (key: string, role: string) => { if ((RANK[role] ?? 0) > (RANK[roles.get(key) ?? ''] ?? 0)) roles.set(key, role); };
+    for (const f of path) add('everyone', f.defaultRole);
+    for (const g of grants) if (ids.has(g.folderId)) add(`member:${g.member.toHexString()}`, g.role);
+    for (const g of teamGrants) if (ids.has(g.folderId)) add(`team:${g.teamId}`, g.role);
+    if (hidden) roles.set('above', '');
+    return roles;
   };
-  const a = reach(from), b = reach(to);
-  return { gains: [...b].filter(k => !a.has(k)).sort(), loses: [...a].filter(k => !b.has(k)).sort() };
+  // a moved folder keeps its own grants: only the chain above it changes
+  const fromPath = folderPath(folders, from), toPath = folderPath(folders, to);
+  const a = reach(self ? fromPath.slice(0, -1) : fromPath, hiddenAbove(fromPath)), b = reach(toPath, hiddenAbove(toPath));
+  const shifts = (up: boolean) => [...b].filter(([k, r]) => k !== 'above' && a.has(k) && (RANK[r] - RANK[a.get(k)!]) * (up ? 1 : -1) > 0).map(([key, to]) => ({ key, from: a.get(key)!, to })).sort((x, y) => x.key.localeCompare(y.key));
+  return {
+    // a hidden folder above either end may grant anyone, so it is named on that side whatever the other holds
+    gains: [...b.keys()].filter(k => k === 'above' || !a.has(k)).sort(),
+    loses: [...a.keys()].filter(k => k === 'above' || !b.has(k)).sort(),
+    stronger: shifts(true),
+    weaker: shifts(false),
+  };
 }
 
 /** Boards in each folder and every folder below it, placed as boardsIn places them. */
@@ -140,11 +155,31 @@ export function withBranches(boards: MyBoard[], versions: Map<bigint, Architectu
 export function audienceNames(keys: string[], members: MyWorkspaceMember[], teams: WorkspaceTeam[], workspaceName: string): string[] {
   return keys.map(key => {
     if (key === 'everyone') return `everyone in ${workspaceName}`;
+    if (key === 'above') return ABOVE;
     const [kind, id] = key.split(':');
-    if (kind === 'team') return teams.find(t => t.id.toString() === id)?.name ?? `team ${id}`;
+    if (kind === 'team') { const t = teams.find(t => t.id.toString() === id); return t ? `${t.name} team` : `team ${id}`; }
     const m = members.find(m => m.member.toHexString() === id);
     return m ? memberLabel(m) : `Member ${id.slice(-8)}`;
   });
+}
+
+/** An audienceChange as the lines the move dialog shows. */
+export function changeLines(c: AudienceChange, members: MyWorkspaceMember[], teams: WorkspaceTeam[], workspaceName: string): { gains: string[]; loses: string[]; stronger: string[]; weaker: string[] } {
+  const names = (keys: string[]) => audienceNames(keys, members, teams, workspaceName);
+  const shift = (list: RoleChange[]) => list.map(r => `${names([r.key])[0]} (${VERB[r.from]} → ${VERB[r.to]})`);
+  return { gains: names(c.gains), loses: names(c.loses), stronger: shift(c.stronger), weaker: shift(c.weaker) };
+}
+
+export const FOLDER_DEPTH = 5;
+/** Where a board goes, or with `folderId` that folder: the root for a full member and any folder the person edits;
+ * a folder never into itself, a folder inside it, or past FOLDER_DEPTH levels.
+ * shortcut: depth counts only the folders this person sees, so a hidden folder above may still make the module refuse. */
+export function moveTargets(folders: MyFolder[], root: boolean, folderId?: bigint): bigint[] {
+  const ids = [...(root ? [0n] : []), ...folders.filter(f => f.role === 'editor' || f.role === 'manager').map(f => f.id)];
+  if (folderId === undefined) return ids;
+  const depth = (id: bigint): number => 1 + Math.max(0, ...folders.filter(f => f.parentId === id && f.id !== id).map(f => depth(f.id)));
+  const levels = depth(folderId);
+  return ids.filter(id => { const path = folderPath(folders, id); return !path.some(f => f.id === folderId) && path.length + levels <= FOLDER_DEPTH; });
 }
 
 /** Mirrors the module: a full member adds at the top level, a folder editor or manager inside a folder. */
@@ -152,7 +187,7 @@ export const canAddTo = (folder: MyFolder | undefined, workspaceRole: string): b
   workspaceRole !== '' && workspaceRole !== 'guest' && (!folder || folder.role === 'editor' || folder.role === 'manager');
 
 
-const RANK: Record<string, number> = { viewer: 1, editor: 2, manager: 3 };
+export const RANK: Record<string, number> = { viewer: 1, editor: 2, manager: 3 };
 const VERB: Record<string, string> = { viewer: 'view', editor: 'edit', manager: 'manage' };
 /** True when the folder itself (not the folders above it) grants anyone access. */
 export const grantsOn = (f: MyFolder, grants: FolderGrant[], teamGrants: FolderTeamGrant[]) =>
@@ -197,6 +232,9 @@ export const shareLine = (s: { folder: MyFolder | undefined; text: string }, on:
   `${on === 'board' ? 'Also shared' : 'Shared'} through ${s.folder ? `${on === 'board' ? 'folder ' : ''}${s.folder.name}: ${s.text}` : 'a folder above'}`;
 
 export type Inherited = { role: string; folder: MyFolder };
+/** The strongest role a folder chain (root first) gives everyone in the workspace, named by the nearest folder giving it. */
+export const everyoneThrough = (path: MyFolder[]): Inherited | undefined =>
+  path.reduce<Inherited | undefined>((best, f) => ((RANK[f.defaultRole] ?? 0) > 0 && (RANK[f.defaultRole] ?? 0) >= (RANK[best?.role ?? ''] ?? 0) ? { role: f.defaultRole, folder: f } : best), undefined);
 /** The strongest role each audience gets from the folders above `folderId` (not from it), named by the nearest folder giving it. */
 export function inheritedRoles(folders: MyFolder[], folderId: bigint, grants: FolderGrant[], teamGrants: FolderTeamGrant[]): { everyone?: Inherited; teams: Map<string, Inherited>; people: Map<string, Inherited> } {
   const above = folderPath(folders, folderId).filter(f => f.id !== folderId);
