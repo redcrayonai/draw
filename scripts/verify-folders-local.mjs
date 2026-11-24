@@ -723,3 +723,19 @@ test('a branch does not reveal the folders above its base', async () => {
   assert.deepEqual(await myFolders(mgr, W), { [P]: '', [F]: '' }, 'the base board\'s manager still sees the chain');
   assert.deepEqual([await folderOf(mgr, B), await folderOf(mgr, BR)], [F, F]);
 });
+
+test('an incident board is filed in its source board\'s folder', async () => {
+  const owner = person(), reader = person(), outsider = person();
+  const W = await workspace(owner, 'incident-folder');
+  await member(owner, W, reader);
+  await member(owner, W, outsider);
+  const F = await folder(owner, W), B = await board(owner, W, 'incident-source');
+  await ok(owner, 'move_board_to_folder', [B, F]);
+  await ok(owner, 'set_folder_member', [F, id(reader), 'viewer']);
+  assert.equal((await permission(reader, B))?.role, 'viewer', 'the reader reaches the source only through its folder');
+  await ok(owner, 'open_incident', [B, named('group'), named('Incident'), 'firing', 0]);
+  const [incident] = await sql(OWNER, `SELECT * FROM incident WHERE source_board_id = ${B}`);
+  assert.equal(await folderOf(owner, incident.boardId), F);
+  assert.equal((await permission(reader, incident.boardId))?.role, 'viewer', 'the folder grant reaches the incident board');
+  assert.equal(await permission(outsider, incident.boardId), undefined, 'a member with no folder role gets nothing');
+});

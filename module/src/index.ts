@@ -60,7 +60,7 @@ import { LIMITS } from './limits';
 import { ARCHITECTURE_ICON_RULE, ICON_KIND_RULE, ICON_NODE_KINDS, isIconId } from './node-icons';
 import { isAccountSender, isBrowserSession, isLinkMode, isShareToken } from './link-share';
 import { workspaceTables, workspaceFeatures, humanBoardRole, humanBoardIds, nativeBoardRole, membership, assignBoardWorkspace } from './workspaces';
-import { folderTables, folderFeatures, dropBoardPlacement, dropHistoryPlacement } from './folders';
+import { folderTables, folderFeatures, dropBoardPlacement, dropHistoryPlacement, folderOfBoard } from './folders';
 import { workspaceServiceAccountTables, workspaceApiKeyExpiry, workspaceServiceAccountFeatures, isWorkspaceMachine, workspaceMachineBoardRole, workspaceMachineBoardIds, registerWorkspaceMachine } from './workspace-service-accounts';
 import { roleRank, strongestRole } from './workspace-policy';
 import { parseTraceSpans } from './trace';
@@ -3526,6 +3526,9 @@ export const openIncident = reducer(
     }
     const link = ctx.db.agentLink.agent.find(ctx.sender);
     inheritWorkspaceBoard(ctx, sourceBoardId, board.id, link?.owner ?? ctx.sender);
+    // Filed where its source is, so whoever reads the source through a folder reads the incident too.
+    const folderId = folderOfBoard(ctx, sourceBoardId);
+    if (folderId !== 0n) ctx.db.boardFolder.insert({ boardId: board.id, folderId });
     // A workspace drops agent grants (assignBoardWorkspace): a linked agent keeps editing the board it opened, as with branches.
     if (link && !findAgentGrant(ctx, board.id, ctx.sender)) ctx.db.agentGrant.insert({ id: 0n, boardId: board.id, agent: ctx.sender, grantedBy: link.owner });
     ctx.db.boardLifetime.insert({ boardId: board.id, isEphemeral: true, createdAt: ctx.timestamp });
