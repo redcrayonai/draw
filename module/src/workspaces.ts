@@ -37,6 +37,8 @@ export function nativeBoardRole(ctx: any, boardId: bigint, identity = ctx.sender
   const scope = ctx.db.boardWorkspace.boardId.find(boardId);
   if (!scope) return '';
   const member = membership(ctx, scope.workspaceId, identity);
+  // Owners and admins manage every board: no team or folder walk can change that.
+  if (member?.role === 'owner' || member?.role === 'admin') return 'manager';
   let team = '';
   if (member?.role === 'member') {
     for (const grant of ctx.db.workspaceTeamGrant.boardId.filter(boardId)) {
