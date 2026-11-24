@@ -21,4 +21,8 @@ describe('TagPill', () => {
     await fireEvent.click(b);
     expect(onclick).toHaveBeenCalledOnce();
   });
+  it('names a long tag in full in its title', () => {
+    render(TagPill, { props: { tag: 'a-very-long-tag-name-that-overflows' } });
+    expect(screen.getByTitle('a-very-long-tag-name-that-overflows')).toBeInTheDocument();
+  });
 });

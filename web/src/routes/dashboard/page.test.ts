@@ -128,6 +128,17 @@ describe('dashboard page', () => {
     expect([tile('alpha'), tile('beta'), tile('gamma')].map(Boolean)).toEqual([true, true, true]);
   });
 
+  it('drops the tag filter once its tag is gone, so no board stays hidden', async () => {
+    tagged();
+    render(Page);
+    await fireEvent.click(screen.getByRole('button', { name: /^pci/ }));
+    expect(tile('beta')).toBeNull();
+    boardTags.set(new Map([[2n, ['q4']]]));
+    await tick();
+    expect([tile('alpha'), tile('beta'), tile('gamma')].map(Boolean)).toEqual([true, true, true]);
+    expect(screen.queryByRole('button', { name: /^pci/ })).toBeNull();
+  });
+
   it('renders no divider or tag pills when no tags are in view', () => {
     const { container } = render(Page);
     expect(container.querySelector('.facets .divider')).toBeNull();

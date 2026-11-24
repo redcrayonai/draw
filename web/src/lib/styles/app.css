@@ -65,6 +65,16 @@ a { color: var(--rc-ink); text-underline-offset: 3px; }
 }
 @keyframes rc-pulse { to { opacity: 0.45; } }
 
+/* Tag pills (TagPill) and the "+ tag" action beside them share one shape. */
+.tag-pill {
+  display: inline-flex; align-items: center; gap: 6px; box-sizing: border-box; height: 22px; max-width: 16em; padding: 0 9px;
+  font: 500 12px/1 var(--rc-sans); color: var(--rc-ink); white-space: nowrap;
+  border: 1px solid var(--rc-divider); border-radius: 999px; background: var(--rc-card);
+  transition: border-color var(--rc-dur) var(--rc-ease), background var(--rc-dur) var(--rc-ease);
+}
+button.tag-pill { cursor: pointer; }
+button.tag-pill:hover { background: var(--rc-hover); }
+
 /* Read by assistive tech, not drawn. */
 .sr-only {
   position: absolute;

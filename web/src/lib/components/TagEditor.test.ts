@@ -30,4 +30,18 @@ describe('TagEditor', () => {
     expect(screen.queryByRole('button', { name: 'Add tag' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove tag q4' })).toBeNull();
   });
+  it('labels the remove action in words and leaves the length limit to the module', async () => {
+    render(TagEditor, { props: { tags: ['q4'], suggestions: [], onchange: vi.fn() } });
+    expect(screen.getByRole('button', { name: 'Remove tag q4' })).toHaveTextContent('remove');
+    await fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    expect(screen.getByLabelText('Tag name')).not.toHaveAttribute('maxlength');
+  });
+  it('gives each editor its own suggestion list', async () => {
+    const { container } = render(TagEditor, { props: { tags: [], suggestions: ['a'], onchange: vi.fn() } });
+    render(TagEditor, { props: { tags: [], suggestions: ['b'], onchange: vi.fn() } });
+    for (const b of screen.getAllByRole('button', { name: 'Add tag' })) await fireEvent.click(b);
+    const [one, two] = screen.getAllByLabelText('Tag name');
+    expect(one.getAttribute('list')).not.toBe(two.getAttribute('list'));
+    expect(container.ownerDocument.getElementById(one.getAttribute('list')!)?.querySelector('option')?.value).toBe('a');
+  });
 });

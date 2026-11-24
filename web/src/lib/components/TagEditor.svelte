@@ -12,6 +12,7 @@
   let error = $state('');
   let busy = $state(false);
   let input = $state<HTMLInputElement>();
+  const listId = $props.id(); // two editors can be on screen at once
   $effect(() => input?.focus());
   const options = $derived(suggestions.filter(s => !tags.includes(s)));
 
@@ -41,19 +42,19 @@
   {#each tags as tag (tag)}
     <span class="item">
       <TagPill {tag} />
-      {#if !disabled}<button type="button" class="remove" aria-label={`Remove tag ${tag}`} disabled={busy} onclick={() => save(tags.filter(t => t !== tag))}>×</button>{/if}
+      {#if !disabled}<button type="button" class="remove" aria-label={`Remove tag ${tag}`} disabled={busy} onclick={() => save(tags.filter(t => t !== tag))}>remove</button>{/if}
     </span>
   {/each}
   {#if !disabled}
     {#if adding}
       <form aria-label="Add tag" onsubmit={add}>
-        <input bind:this={input} bind:value={text} aria-label="Tag name" list="tag-options" maxlength="40" disabled={busy}
+        <input bind:this={input} bind:value={text} aria-label="Tag name" list={listId} disabled={busy}
           onkeydown={(e) => e.key === 'Escape' && (adding = false)} />
-        <datalist id="tag-options">{#each options as o (o)}<option value={o}></option>{/each}</datalist>
+        <datalist id={listId}>{#each options as o (o)}<option value={o}></option>{/each}</datalist>
         <button type="submit" disabled={busy || !text.trim()}>add</button>
       </form>
     {:else}
-      <button type="button" class="add" aria-label="Add tag" onclick={() => { error = ''; adding = true; }}>+ tag</button>
+      <button type="button" class="tag-pill add" aria-label="Add tag" onclick={() => { error = ''; adding = true; }}>+ tag</button>
     {/if}
   {/if}
   {#if error}<p class="alert" role="alert">{error}</p>{/if}
@@ -62,11 +63,10 @@
 <style>
   .editor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .item { display: inline-flex; align-items: center; gap: 2px; }
-  .remove { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0; border: 0; border-radius: 999px;
-    background: transparent; color: var(--rc-muted); font: 500 14px/1 var(--rc-sans); cursor: pointer; }
+  .remove { height: 22px; padding: 0 6px; border: 0; border-radius: 999px;
+    background: transparent; color: var(--rc-muted); font: 400 11px/1 var(--rc-sans); cursor: pointer; }
   .remove:hover { color: var(--rc-ink); background: var(--rc-hover); }
-  .add { height: 22px; padding: 0 9px; box-sizing: border-box; font: 500 12px/1 var(--rc-sans); color: var(--rc-ink);
-    border: 1px dashed var(--rc-divider); border-radius: 999px; background: transparent; cursor: pointer; }
+  .add { border-style: dashed; background: transparent; }
   .add:hover { background: var(--rc-hover); }
   form { display: inline-flex; gap: 6px; align-items: center; }
   input { width: 14ch; height: 22px; box-sizing: border-box; padding: 0 9px; border: 1px solid var(--rc-border); border-radius: 999px;

@@ -48,7 +48,9 @@
   const facets = $derived(accessFacets(scopedBoards, []));
   let tagFilter = $state('');
   const tagList = $derived(tagCounts(scopedBoards, $boardTags));
-  const shown = $derived(sortBoards(filterBoards(scopedBoards, query, facet), sort).filter(b => !tagFilter || ($boardTags.get(b.boardId) ?? []).includes(tagFilter)));
+  // a tag that left the list stops filtering, so no board stays hidden behind a pill that is gone
+  const activeTag = $derived(tagList.some(t => t.tag === tagFilter) ? tagFilter : '');
+  const shown = $derived(sortBoards(filterBoards(scopedBoards, query, facet), sort).filter(b => !activeTag || ($boardTags.get(b.boardId) ?? []).includes(activeTag)));
   const suggestions = $derived([...new Set([...$boardTags.values(), ...$folderTags.values()].flat())].sort());
   const versionByBoard = $derived(new Map($architectureVersions.map((v) => [v.boardId, v])));
   const workspace = $derived($myWorkspaces.find(workspace => workspace.id.toString() === chosen));
@@ -194,7 +196,7 @@
         {#if tagList.length}
           <span class="divider" aria-hidden="true"></span>
           {#each tagList as t (t.tag)}
-            <TagPill tag={t.tag} count={t.count} active={tagFilter === t.tag} onclick={() => (tagFilter = tagFilter === t.tag ? '' : t.tag)} />
+            <TagPill tag={t.tag} count={t.count} active={activeTag === t.tag} onclick={() => (tagFilter = activeTag === t.tag ? '' : t.tag)} />
           {/each}
         {/if}
       </div>
