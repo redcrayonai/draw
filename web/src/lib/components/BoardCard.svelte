@@ -8,7 +8,7 @@
   import { WEB_PARTS } from '$lib/plugin-mounts';
   import TagEditor from './TagEditor.svelte';
   import MoveToFolderDialog from './MoveToFolderDialog.svelte';
-  import { folderPath, sharedThrough, shareLine, folderGrants, folderTeamGrants, type MyFolder } from '$lib/folders';
+  import { folderPath, sharedThrough, shareLine, everyoneThrough, folderGrants, folderTeamGrants, type MyFolder } from '$lib/folders';
   import { workspaceMembers, workspaceTeams } from '$lib/workspaces';
   import Badge from './Badge.svelte';
   import Button from './Button.svelte';
@@ -58,6 +58,8 @@
   const workspace = $derived(workspaces.find(workspace => workspace.id === permission?.workspaceId));
   // who else reaches this board through its folders; nothing when the chain grants nothing
   const inherited = $derived(native && folderId ? sharedThrough(folders, folderId, $folderGrants, $folderTeamGrants, $workspaceTeams.filter(t => t.workspaceId === permission?.workspaceId), workspace?.name ?? 'the workspace', $workspaceMembers.filter(m => m.workspaceId === permission?.workspaceId)) : null);
+  const sharedLine = $derived(inherited ? shareLine(inherited, 'board') : '');
+  const everyone = $derived(native && folderId ? everyoneThrough(folderPath(folders, folderId)) : undefined);
   const kind = $derived(cardState(board));
   const href = $derived(slug ? authenticatedHref(canvasHref(slug)) : undefined);
   const intent = $derived(version?.assertionMode === 'intent');
@@ -182,7 +184,7 @@
   {#if ontags && (tags.length > 0 || permission?.canEdit)}
     <div class="tags"><span class="label">Tags</span><TagEditor {tags} {suggestions} disabled={disabled || !permission?.canEdit} onchange={ontags} /></div>
   {/if}
-  {#if inherited}<p class="inherited">{shareLine(inherited, 'board')}</p>{/if}
+  {#if sharedLine}<p class="inherited">{sharedLine}</p>{/if}
 
   {#if manager && !version && (onrename || ondelete)}
     <div class="manage">
@@ -280,7 +282,7 @@
     {/each}
   {/if}
   {#if manager && workspaces.length}
-    <BoardWorkspaceAccess boardId={board.boardId} {permission} {workspaces} {disabled} />
+    <BoardWorkspaceAccess boardId={board.boardId} {permission} {workspaces} {disabled} shared={sharedLine} {everyone} />
   {/if}
 </div>
 

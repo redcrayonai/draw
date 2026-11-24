@@ -3,7 +3,16 @@
   import { workspaceMembers, workspaceTeams, workspaceBoardGrants, workspaceTeamGrants, memberLabel, type Workspace, type BoardPermission } from '$lib/workspaces';
   import Button from './Button.svelte';
   import WorkspaceInvites from './WorkspaceInvites.svelte';
-  let { boardId, permission, workspaces, disabled = false }: { boardId: bigint; permission?: BoardPermission; workspaces: Workspace[]; disabled?: boolean } = $props();
+  import { RANK, type Inherited } from '$lib/folders';
+  let { boardId, permission, workspaces, disabled = false, shared = '', everyone }: {
+    boardId: bigint; permission?: BoardPermission; workspaces: Workspace[]; disabled?: boolean;
+    /** what the board's folders share (shareLine), if anything */
+    shared?: string;
+    /** the role the folders give everyone in the workspace, if any */
+    everyone?: Inherited;
+  } = $props();
+  // a folder's role for everyone cannot be narrowed here: the control offers only stronger roles, and the current one
+  const WORKSPACE: [string, string][] = [['viewer', 'Everyone can view'], ['editor', 'Everyone can edit']];
   const workspaceId = $derived(permission?.workspaceId ?? 0n);
   const workspace = $derived(workspaces.find(workspace => workspace.id === workspaceId));
   const members = $derived.by(() => {
@@ -51,12 +60,19 @@
 <details class="board-workspace workspace-panel">
   <summary>{workspace ? `Access · ${workspace.name}` : 'Move to a workspace'}</summary>
   {#if workspace}
-    <p class="workspace-hint">Owners and admins manage this board. Other people receive the strongest role granted below. Guests need individual board access.</p>
+    {#if shared}<p class="shared">{shared}</p>{/if}
+    <p class="workspace-hint">Owners and admins manage this board. Other people receive the strongest role granted below or through its folder. Guests need individual board access.</p>
     {#if !workspace.personal}
+      {@const current = permission?.defaultRole ?? 'none'}
+      {@const offered = WORKSPACE.filter(([r]) => (RANK[r] ?? 0) > (RANK[everyone?.role ?? ''] ?? 0) || r === current)}
       <label class="workspace-field">Workspace members
-        <select value={permission?.defaultRole ?? 'none'} disabled={disabled || busy} onchange={e => run(c => c.reducers.setWorkspaceBoardAccess({ boardId, role: e.currentTarget.value }))}>
-          <option value="none">Private · invited people and teams</option><option value="viewer">Everyone can view</option><option value="editor">Everyone can edit</option>
-        </select>
+        {#if everyone}<span class="hint">{everyone.role === 'editor' ? 'can edit' : 'can view'} through {everyone.folder.name}</span>{/if}
+        <!-- a folder (one hidden above, too) may share the board, so it reads as private only when none does -->
+        {#if offered.length}
+          <select aria-label="Workspace members" value={current} disabled={disabled || busy} onchange={e => run(c => c.reducers.setWorkspaceBoardAccess({ boardId, role: e.currentTarget.value }))}>
+            <option value="none">{everyone || shared ? 'No extra access here' : 'Private · invited people and teams'}</option>{#each offered as [r, text] (r)}<option value={r}>{text}</option>{/each}
+          </select>
+        {/if}
       </label>
     {/if}
     <div class="workspace-list">
@@ -95,5 +111,7 @@
 <style>
   .board-workspace { position: relative; z-index: 1; padding: 12px 0 0; border: 0; border-top: 1px solid var(--rc-divider); border-radius: 0; margin-top: 12px; background: transparent; }
   .board-workspace > summary { margin-bottom: 8px; }
+  .shared { margin: 0 0 8px; font: 400 13px/1.5 var(--rc-sans); color: var(--rc-ink); overflow-wrap: anywhere; }
+  .hint { font: 400 12px/1.5 var(--rc-sans); color: var(--rc-muted); }
   form { display: flex; align-items: flex-start; flex-direction: column; gap: 12px; }
 </style>

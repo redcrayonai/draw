@@ -334,6 +334,14 @@ describe('BoardCard folder row', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'move to folder' }));
     expect(screen.getByText(/the whole history and its branches move with it/)).toBeInTheDocument();
   });
+  it('passes what the folder shares into the Access panel', async () => {
+    const shared = [{ ...folders[0], defaultRole: 'editor' }, folders[1]];
+    render(BoardCard, { props: { ...base, folders: shared, permission: perm(true), workspaces: [{ id: 4n, name: 'Acme', personal: false, role: 'owner', createdAt: at(1) }] } });
+    await fireEvent.click(screen.getByText('Access · Acme'));
+    expect(screen.getAllByText('Also shared through folder Payments: everyone in Acme can edit')).toHaveLength(2);
+    expect(screen.getByText('can edit through Payments')).toBeInTheDocument();
+    expect(screen.queryByText(/Private/)).toBeNull();
+  });
   it('shows the path and lets a manager open the move dialog', async () => {
     render(BoardCard, { props: { ...base, permission: perm(true) } });
     expect(screen.getByText('Payments / Checkout')).toBeInTheDocument();
