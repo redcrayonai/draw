@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createRunner, validateJob, type Job } from './runner';
+import { prompt } from './prompts';
+import { draw } from './agent';
+
+const callbackUrl = 'https://dashboard.example/api/plugins/github/callback';
+const sha = 'a'.repeat(40);
+const base = 'b'.repeat(40);
+const job: Job = {
+  jobId: 'j1', kind: 'pull', repository: 'owner/repo', pull: 12, title: 'Add the cache', baseSha: base, headSha: sha,
+  cloneToken: 'ghs_secretclonetoken', board: 'https://draw.example/#b=main-board', boardKey: 'rk_secretboardkey', callbackUrl,
+};
+const tick = () => new Promise<void>(resolve => setTimeout(resolve, 20));
+
+test('validateJob accepts a full pull job and refuses bad ones', () => {
+  assert.deepEqual(validateJob(job, callbackUrl), job);
+  assert.throws(() => validateJob({ ...job, callbackUrl: 'http://localhost/internal' }, callbackUrl));
+  assert.throws(() => validateJob({ ...job, headSha: 'a'.repeat(39) }, callbackUrl));
+  assert.throws(() => validateJob({ ...job, pull: undefined }, callbackUrl));
+  assert.throws(() => validateJob({ ...job, repository: 'owner/a..b' }, callbackUrl));
+  assert.throws(() => validateJob({ ...job, repository: '../repo' }, callbackUrl));
+  assert.throws(() => validateJob({ ...job, kind: 'update', baseSha: undefined }, callbackUrl));
+  assert.throws(() => validateJob({ ...job, board: 'file:///etc/passwd' }, callbackUrl));
+  const { pull: _p, title: _t, baseSha: _b, ...main } = job;
+  assert.deepEqual(validateJob({ ...main, kind: 'main' }, callbackUrl), { ...main, kind: 'main' });
+});
+
+async function harness(runJob: (job: Job) => Promise<void>) {
+  const callbacks: { auth?: string; body: Record<string, unknown> }[] = [];
+  const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    assert.equal(String(input), callbackUrl);
+    callbacks.push({ auth: (init?.headers as Record<string, string>).authorization, body: JSON.parse(String(init?.body)) });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  const server = createRunner({ secret: 'test-secret', callbackUrl, runJob, fetch: fakeFetch });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const post = (body: unknown, token = 'test-secret') => fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const close = () => new Promise<void>(resolve => server.close(() => resolve()));
+  return { callbacks, post, close };
+}
+
+test('createRunner authenticates, queues one job at a time and calls back once', async () => {
+  const started: Job[] = [];
+  const h = await harness(async request => { started.push(request); });
+  try {
+    assert.equal((await h.post(job, 'wrong')).status, 401);
+    assert.equal((await h.post({ ...job, headSha: 'nope' })).status, 400);
+    const response = await h.post(job);
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { jobId: 'j1', status: 'queued' });
+    await tick();
+    assert.equal(started.length, 1);
+    assert.deepEqual(h.callbacks, [{ auth: 'Bearer test-secret', body: { jobId: 'j1', status: 'ready', error: '' } }]);
+  } finally { await h.close(); }
+});
+
+test('a newer job for the same pull request replaces the queued one; the queue holds 20', async () => {
+  let release!: () => void;
+  const started: string[] = [];
+  const h = await harness(async request => { started.push(request.jobId); if (started.length === 1) await new Promise<void>(resolve => { release = resolve; }); });
+  try {
+    for (const jobId of ['first', 'second', 'third']) assert.equal((await h.post({ ...job, jobId })).status, 202);
+    for (let i = 1; i < 20; i++) assert.equal((await h.post({ ...job, jobId: `other${i}`, pull: 100 + i })).status, 202);
+    assert.equal((await h.post({ ...job, jobId: 'overflow', pull: 999 })).status, 503);
+    release();
+    await tick();
+    assert.deepEqual(started.slice(0, 2), ['first', 'third']);
+    assert.equal(started.length, 21);
+    assert.ok(!h.callbacks.some(c => c.body.jobId === 'second'), 'a replaced job gets no callback');
+    assert.equal(h.callbacks.length, 21);
+  } finally { await h.close(); }
+});
+
+test('a failed job calls back failed with the job secrets removed', async () => {
+  const h = await harness(async request => { throw new Error('x ' + request.cloneToken + ' ' + request.boardKey); });
+  try {
+    assert.equal((await h.post(job)).status, 202);
+    await tick();
+    assert.equal(h.callbacks.length, 1);
+    const { status, error } = h.callbacks[0].body as { status: string; error: string };
+    assert.equal(status, 'failed');
+    assert.equal(error.split('[removed]').length - 1, 2);
+    assert.ok(!error.includes(job.cloneToken) && !error.includes(job.boardKey));
+  } finally { await h.close(); }
+});
+
+test('the pull prompt names the colors and quotes the title, never a secret', () => {
+  const text = prompt(job, { changed: 'M\tsrc/a.ts', patch: 'diff --git a/src/a.ts b/src/a.ts' });
+  for (const word of ['green', 'orange', 'red', 'Add the cache', 'src/a.ts', 'mark_checkpoint']) assert.ok(text.includes(word), word);
+  assert.ok(!text.includes(job.cloneToken) && !text.includes(job.boardKey));
+  assert.ok(prompt({ ...job, title: 'x'.repeat(500) }).length < prompt(job).length + 220, 'the title is cut at 200 characters');
+  assert.ok(!/anthropic|claude|postgres|spacetime|cloudflare/i.test(prompt({ ...job, kind: 'main' }) + text));
+});
+
+test('draw starts the agent with only PATH, HOME and the model key, and rejects on is_error', async () => {
+  const scratch = await mkdtemp(join(tmpdir(), 'runner-agent-test-'));
+  const fake = join(scratch, 'fake-agent');
+  const record = join(scratch, 'record.json');
+  await writeFile(fake, `#!/usr/bin/env node
+require('fs').writeFileSync(${JSON.stringify(record)}, JSON.stringify({ env: process.env, argv: process.argv.slice(2), cwd: process.cwd() }));
+process.stdout.write(JSON.stringify({ type: 'result', is_error: process.argv.includes('fail-me') }));
+`);
+  await chmod(fake, 0o755);
+  const proxy = { url: 'http://127.0.0.1:1/', token: 'proxy-token' };
+  try {
+    await draw({ dir: scratch, prompt: 'draw it', proxy, signal: AbortSignal.timeout(10000), command: fake, modelKey: 'model-key', maxUsd: 3, model: 'some-model' });
+    const seen = JSON.parse(await readFile(record, 'utf8')) as { env: Record<string, string>; argv: string[] };
+    assert.deepEqual(Object.keys(seen.env).filter(k => !['PWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'].includes(k)).sort(), ['ANTHROPIC_API_KEY', 'HOME', 'PATH']);
+    assert.equal(seen.env.ANTHROPIC_API_KEY, 'model-key');
+    assert.notEqual(seen.env.HOME, process.env.HOME);
+    assert.deepEqual(seen.argv.slice(0, 2), ['-p', 'draw it']);
+    for (const flag of ['--strict-mcp-config', '--permission-mode', 'dontAsk', 'mcp__draw', '--max-budget-usd', '3', '--model', 'some-model']) assert.ok(seen.argv.includes(flag), flag);
+    const config = JSON.parse(seen.argv[seen.argv.indexOf('--mcp-config') + 1]);
+    assert.deepEqual(config.mcpServers.draw, { type: 'http', url: proxy.url, headers: { Authorization: 'Bearer proxy-token' } });
+    await assert.rejects(draw({ dir: scratch, prompt: 'fail-me', proxy, signal: AbortSignal.timeout(10000), command: fake, modelKey: 'k', maxUsd: 1 }));
+  } finally { await rm(scratch, { recursive: true, force: true }); }
+});
