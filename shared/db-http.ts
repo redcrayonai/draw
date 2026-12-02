@@ -31,6 +31,8 @@ const replacer = (_key: string, value: unknown) =>
 
 /** The client for database `db` on the server at `url`. */
 export function dbHttp(url: string, db: string) {
+  // A doubled slash is a 404 on the database server: every caller gets the trim, not just the ones that remember it.
+  url = url.replace(/\/+$/, '');
   // Every HTTP call runs the module's onConnect/onDisconnect as the token's identity.
   async function post(token: string, path: string, body: string, contentType: string, signal?: AbortSignal): Promise<string> {
     const res = await fetch(`${url}/v1/database/${db}/${path}`, {

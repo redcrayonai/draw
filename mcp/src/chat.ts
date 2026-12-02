@@ -30,6 +30,7 @@ export interface ChatSocket {
 
 export interface ChatDeps {
   verifyAgent(token: string): Promise<{ agent: string; board: bigint } | null>;
+  /** null: the token cannot read the board. Throws when the database could not be asked. */
   linkedAgents(token: string, board: bigint): Promise<string[] | null>;
   now(): number;
 }
@@ -190,6 +191,8 @@ export class ChatHub {
       ws.setAttachment(next);
       if (agents.length !== current.agents.length || agents.some(agent => !current.agents.includes(agent))) this.advertise(ws);
       if (sync) this.selected(next)?.send(json({ type: 'joined' }));
+    } catch {
+      // The database could not be asked: keep the chat; the access lease (ACCESS_TTL_MS) ends it if this lasts.
     } finally { this.authing.delete(ws); this.presence(); }
   }
 
@@ -218,7 +221,8 @@ export class ChatHub {
       this.presence();
       return;
     }
-    const agents = await this.deps.linkedAgents(msg.auth, board);
+    let agents: string[] | null;
+    try { agents = await this.deps.linkedAgents(msg.auth, board); } catch { return fail('Chat could not check your access to this board. Retrying.'); }
     if (this.ended.has(ws)) return;
     if (this.deps.now() - a.at >= CHAT_AUTH_MS) return fail('Authentication took too long. Open chat again.');
     if (agents === null) return fail('You cannot read this board.');

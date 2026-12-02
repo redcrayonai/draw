@@ -1,7 +1,7 @@
 /**
  * The Worker's database access (spec §3): shared/db-http.ts with a token we
  * minted, typed SQL holes, the reducer argument builder, and per-request
- * counters for the log line. The only file that reads DB_URL and DB_NAME.
+ * counters for the log line.
  *
  * SQL holes accept only SafeU64 (an integer below 2^53) and SafeToken
  * (^[A-Za-z0-9_]{1,64}$): a plain string fails tsc (Decision 16). Lookups by
@@ -71,7 +71,7 @@ export type Stats = { dbCalls: number; dbMs: number; writes: number };
 
 /** The database as one caller (`token`), counting requests and time for the log line. */
 export function database(env: Env, token: () => Promise<string>, stats: Stats = { dbCalls: 0, dbMs: 0, writes: 0 }) {
-  const http = dbHttp(env.DB_URL.replace(/\/$/, ''), env.DB_NAME);
+  const http = dbHttp(env.DB_URL, env.DB_NAME);
   const timed = async <T>(run: () => Promise<T>): Promise<T> => {
     const started = Date.now();
     stats.dbCalls += 1;

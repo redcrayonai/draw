@@ -22,6 +22,7 @@ class FakeSocket implements LiveSocket {
 }
 
 function hub(opts: { readers?: string[]; now?: () => number } = {}) {
+  const db = { down: false };
   const sockets: FakeSocket[] = [];
   const readers = opts.readers ?? ['viewer'];
   let clock = 0;
@@ -29,7 +30,10 @@ function hub(opts: { readers?: string[]; now?: () => number } = {}) {
   const h = new LiveHub(
     {
       verifyTap: async t => (t === 'tap-5' ? { board: 5n } : t === 'tap-6' ? { board: 6n } : null),
-      canRead: async t => readers.includes(t),
+      canRead: async t => {
+        if (db.down) throw new Error('database down');
+        return readers.includes(t);
+      },
       now,
     },
     () => sockets.filter(s => s.closedWith === null)
@@ -39,12 +43,30 @@ function hub(opts: { readers?: string[]; now?: () => number } = {}) {
     sockets.push(s);
     return s;
   };
-  return { h, open, readers, tick: (ms: number) => (clock += ms) };
+  return { h, open, readers, db, tick: (ms: number) => (clock += ms) };
 }
 
 const summary = (edges = [{ from: '1', to: '2', count: 3, errors: 0, p50: 4, p95: 9, max: 9 }]) => JSON.stringify({ t: 1, window_ms: 1000, edges, unmapped: 0 });
 
 describe('LiveHub', () => {
+  it('says the check failed, not that access is denied, when the database cannot be asked', async () => {
+    const { h, open, db } = hub();
+    db.down = true;
+    const v = open();
+    await h.message(v, JSON.stringify({ auth: 'viewer', role: 'viewer' }));
+    expect(v.closedWith).toEqual([CLOSE.auth, 'Live could not check your access to this board. Turn Live on again.']);
+  });
+
+  it('keeps a viewer when one periodic check cannot reach the database', async () => {
+    const { h, open, db, tick } = hub();
+    const v = open();
+    await h.message(v, JSON.stringify({ auth: 'viewer', role: 'viewer' }));
+    tick(REAUTH_MS);
+    db.down = true;
+    await h.message(v, JSON.stringify({ auth: 'viewer' }));
+    expect(v.closedWith).toBeNull();
+  });
+
   // A DO delivers frames while canRead's fetch is in flight: without a guard each would start its own DB query.
   it('checks one auth frame per socket at a time, dropping frames sent while it is checked', async () => {
     let release!: (ok: boolean) => void;
