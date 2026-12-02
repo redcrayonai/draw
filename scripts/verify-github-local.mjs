@@ -285,6 +285,23 @@ test('add repo: a repository moved to another workspace drops its old pull board
   assert.deepEqual((await sql(OWNER, `SELECT workspace_id FROM board_workspace WHERE board_id = ${q.boardId}`)).map(s => s.workspaceId), [NB.W]);
 });
 
+test('add repo: an installation another workspace claims after a reconnect moves its active repositories', async () => {
+  const A = await connected('gh-claim-a');
+  const { R, B } = await repo(A);
+  // A reconnects to a different installation, so the first one is free to claim.
+  const again = nonce();
+  await ok(A.O, 'github_begin_connect', [A.W, 0n, '', again]);
+  await ok(service, 'github_complete_install', [again, bigId(), 'acct-other']);
+  const OB = person(), WB = await workspace(OB, 'gh-claim-b'), n = nonce();
+  await enable(OB, WB);
+  await ok(OB, 'github_begin_connect', [WB, 0n, 'k', n]);
+  await ok(service, 'github_complete_install', [n, A.I, 'acct']);
+  await ok(service, 'github_add_repo', [A.I, R, named('owner/repo'), 'main']);
+  const moved = await repoRow(R);
+  assert.deepEqual([moved.workspaceId, moved.status, moved.mainSha], [WB, 'drawing', '']);
+  assert.notEqual(moved.boardId, B);
+});
+
 test('open pull: copies the main board', async () => {
   const c = await connected('gh-copy');
   const { R, B } = await repo(c);

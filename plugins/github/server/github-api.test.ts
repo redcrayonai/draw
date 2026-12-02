@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { createHmac, generateKeyPairSync, verify } from 'node:crypto';
-import { GithubError, appJwt, headOf, installationRepos, installationToken, upsertComment, userSeesInstallation, verifySignature } from './github-api';
+import { GithubError, appJwt, headOf, installationRepos, mergeBase, installationToken, upsertComment, userSeesInstallation, verifySignature } from './github-api';
 
 type Call = { url: string; method: string; body: unknown; headers: Record<string, string> };
 const fake = (answer: (c: Call) => Response) => {
@@ -145,6 +145,24 @@ describe('headOf', () => {
   it('throws on anything else', async () => {
     const { request } = fake(() => json({ sha: 'nope' }));
     await expect(headOf(TOKEN, 'o/r', 'main', request)).rejects.toBeInstanceOf(GithubError);
+  });
+});
+
+describe('mergeBase', () => {
+  const A = 'a'.repeat(40), B = 'b'.repeat(40), M = 'c'.repeat(40);
+  it('returns the merge base of a three-dot compare', async () => {
+    const { calls, request } = fake(() => json({ merge_base_commit: { sha: M } }));
+    expect(await mergeBase(TOKEN, 'o/r', A, B, request)).toBe(M);
+    expect(calls[0].url).toBe(`https://api.github.com/repos/o/r/compare/${A}...${B}`);
+    expect(calls[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+  it('throws on a missing merge base, and refuses a commit that is not 40 hex before any request', async () => {
+    await expect(mergeBase(TOKEN, 'o/r', A, B, fake(() => json({ merge_base_commit: { sha: 'nope' } })).request)).rejects.toBeInstanceOf(GithubError);
+    const { calls, request } = fake(() => json({ merge_base_commit: { sha: M } }));
+    for (const [base, head] of [['main', B], [A, 'a'.repeat(39)], [A, `${B}/x`], [A.toUpperCase(), B]]) {
+      await expect(mergeBase(TOKEN, 'o/r', base, head, request)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(calls).toEqual([]);
   });
 });
 

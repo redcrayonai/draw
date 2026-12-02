@@ -46,7 +46,20 @@ it('lists repositories of an active install with link, status and mode; hides re
   expect(screen.getAllByText('Compare mode: Frozen at open')).toHaveLength(2);
   expect(screen.queryByText('acme/old')).toBeNull();
   expect(screen.queryByText('other/x')).toBeNull();
-  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Try again' })).toHaveLength(1); // the drawing one only
+});
+
+it("offers Try again on a drawing repository, and shows the server's 409 sentence in the alert", async () => {
+  githubInstalls.set([install('active')]);
+  githubRepos.set([repo({ status: 'drawing' })]);
+  h.fetch.mockResolvedValue(Response.json({ error: 'REJECTED: this board is not failed or stuck, so nothing was sent.' }, { status: 409 }));
+  const { unmount } = panel();
+  await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(h.fetch).toHaveBeenCalledWith('/api/plugins/github/retry', expect.objectContaining({ body: JSON.stringify({ repoId: '7' }) }));
+  expect((await screen.findByRole('alert')).textContent).toBe('REJECTED: this board is not failed or stuck, so nothing was sent.');
+  unmount();
+  panel({ canManage: false });
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
 });
 
 it('shows a failed repository with its error and Try again for managers only', async () => {

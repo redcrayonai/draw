@@ -32,7 +32,8 @@
           <a href={canvasHref(r.boardSlug)}>{r.fullName}</a>
           <span>{r.status === 'ready' ? 'Ready' : r.status === 'failed' ? `Could not draw: ${r.error}` : 'Drawing…'}</span>
           <span>Compare mode: Frozen at open</span>
-          {#if r.status === 'failed' && canManage}
+          <!-- A drawing board may be stuck; the server sends again only after 30 quiet minutes and says why otherwise. -->
+          {#if (r.status === 'failed' || r.status === 'drawing') && canManage}
             <Button variant="ghost" disabled={disabled || !!busy} onclick={() => again(r.repoId)}>Try again</Button>
           {/if}
         </li>

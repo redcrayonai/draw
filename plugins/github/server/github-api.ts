@@ -110,6 +110,17 @@ export async function upsertComment(token: string, fullName: string, pull: numbe
   return BigInt(data.id);
 }
 
+const COMMIT = /^[0-9a-f]{40}$/;
+
+/** The commit a pull request branched from: the base of a three-dot compare. */
+export async function mergeBase(token: string, fullName: string, base: string, head: string, request: typeof fetch = fetch): Promise<string> {
+  if (!COMMIT.test(base) || !COMMIT.test(head)) throw new GithubError(400, 'Both commits must be 40 hex characters.');
+  const { data } = await call(request, 'GET', '/repos/{repo}/compare/{base}...{head}', `/repos/${repoPath(fullName)}/compare/${base}...${head}`, token);
+  const sha = data.merge_base_commit?.sha;
+  if (typeof sha !== 'string' || !COMMIT.test(sha)) throw new GithubError(502, 'GitHub GET /repos/{repo}/compare/{base}...{head} returned no merge base.');
+  return sha;
+}
+
 export async function headOf(token: string, fullName: string, ref: string, request: typeof fetch = fetch): Promise<string> {
   const { data } = await call(request, 'GET', '/repos/{repo}/commits/{ref}', `/repos/${repoPath(fullName)}/commits/${encodeURIComponent(ref)}`, token);
   if (typeof data.sha !== 'string' || !/^[0-9a-f]{40}$/.test(data.sha)) throw new GithubError(502, 'GitHub GET /repos/{repo}/commits/{ref} returned no commit sha.');

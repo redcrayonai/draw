@@ -1,7 +1,7 @@
 // Drawing jobs (PLUGINS.md, "Job contract"): reserve in the module, mint a clone token, hand the job to the runner.
 // cloneToken and boardKey go into the runner's request body and nowhere else: no log, no error, no response.
 import { env, callAs, DbError, log, boardHref, canvasTarget } from '@draw/server';
-import { appJwt, installationToken } from './github-api';
+import { appJwt, installationToken, mergeBase, upsertComment } from './github-api';
 import { installIn, type Pull, type Repo } from './state';
 
 export type Job = { jobId: string; kind: 'main' | 'pull' | 'update'; repository: string; pull?: number; title?: string;
@@ -32,18 +32,21 @@ export async function send(kind: Job['kind'], repo: Repo, pull?: Pull, sha?: { b
   let job: Job;
   try {
     const install = await installIn(repo.workspaceId);
+    const cloneToken = await appToken(repo.installationId, { repositoryId: repo.repoId });
+    // A pull request is colored against the commit it branched from, not the base branch's tip.
+    const base = pull ? await mergeBase(cloneToken, repo.fullName, pull.baseSha, head) : sha?.base;
     job = {
       jobId, kind, repository: repo.fullName,
       ...(pull ? { pull: pull.number, title: pull.title } : {}),
-      ...(pull ? { baseSha: pull.baseSha } : sha?.base ? { baseSha: sha.base } : {}),
+      ...(base ? { baseSha: base } : {}),
       headSha: head,
-      cloneToken: await appToken(repo.installationId, { repositoryId: repo.repoId }),
+      cloneToken,
       board: linkOf(pull ? pull.boardSlug : repo.boardSlug),
       boardKey: install?.runnerKey ?? '',
       callbackUrl: env.GITHUB_CALLBACK_URL!,
     };
   } catch (e) {
-    return failed(jobId, fields, 'This job could not get read access to the repository.', e);
+    return failed(jobId, fields, 'This job could not get read access to the repository.', e, repo, pull);
   }
   try {
     const response = await fetch(env.GITHUB_RUNNER_URL!, {
@@ -54,18 +57,32 @@ export async function send(kind: Job['kind'], repo: Repo, pull?: Pull, sha?: { b
     });
     if (response.status !== 202) throw new Error(`the runner answered ${response.status}`);
   } catch (e) {
-    return failed(jobId, fields, 'The runner could not start this job.', e);
+    return failed(jobId, fields, 'The runner could not start this job.', e, repo, pull);
   }
   log('info', 'github.job', { ...fields, outcome: 'sent' });
   return 'sent';
 }
 
-async function failed(jobId: string, fields: Record<string, unknown>, message: string, error: unknown): Promise<'unreachable'> {
+async function failed(jobId: string, fields: Record<string, unknown>, message: string, error: unknown, repo: Repo, pull?: Pull): Promise<'unreachable'> {
   log('error', 'github.job', { ...fields, outcome: 'unreachable' }, error);
   try {
     await callAs(service(), 'github_job_done', [jobId, 'failed', message]);
   } catch (e) {
     log('error', 'github.job', { ...fields, outcome: 'unrecorded' }, e);
+    return 'unreachable';
   }
+  // A failed pull job says so on its pull request, as a failed callback does.
+  if (pull) await comment(repo, pull, 'failed').catch((e) => log('warn', 'github.job', { ...fields, outcome: 'uncommented' }, e));
   return 'unreachable';
+}
+
+/** One comment per pull request, edited in place. */
+export async function comment(repo: Repo, pull: Pull, status: 'ready' | 'failed') {
+  const line = pull.boardSlug ? `**Board of this pull request:** ${linkOf(pull.boardSlug)}` : '';
+  const text = status === 'ready'
+    ? `${line}\n\nGreen is added, orange is changed, red is removed.`
+    : `The board for this pull request could not be drawn. The next push tries again.${line ? `\n\n${line}` : ''}`;
+  const token = await appToken(repo.installationId, { repositoryId: repo.repoId, write: true });
+  const id = await upsertComment(token, repo.fullName, pull.number, pull.commentId, text);
+  if (id !== pull.commentId) await callAs(service(), 'github_set_comment', [pull.id, id]);
 }

@@ -134,7 +134,8 @@ export function features(db: any, api: ModuleApi): any {
       const { workspaceId } = install;
       on(ctx, workspaceId);
       const old = ctx.db.githubRepo.repoId.find(repoId);
-      if (old && old.status !== 'removed') return;
+      // Already here; one still active in another workspace (that workspace reconnected elsewhere) moves below.
+      if (old && old.status !== 'removed' && old.workspaceId === workspaceId) return;
       if (old && old.workspaceId === workspaceId) {
         ctx.db.githubRepo.repoId.update({ ...old, installationId, fullName, defaultBranch, status: 'drawing', error: '' });
         return;

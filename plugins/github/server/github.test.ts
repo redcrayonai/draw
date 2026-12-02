@@ -156,6 +156,7 @@ const fetchMock = vi.fn(async (input: string | URL, init: RequestInit = {}) => {
   if (url.pathname === '/installation/repositories') return json({ repositories: hostRepos });
   const commit = /^\/repos\/([^/]+\/[^/]+)\/commits\/(.+)$/.exec(url.pathname);
   if (commit) return json({ sha: SHA('d') });
+  if (/^\/repos\/[^/]+\/[^/]+\/compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}$/.test(url.pathname)) return json({ merge_base_commit: { sha: SHA('9') } });
   if (/\/issues\/\d+\/comments$/.test(url.pathname)) return json({ id: 900 }, 201);
   if (/\/issues\/comments\/\d+$/.test(url.pathname)) return json({ id: Number(url.pathname.split('/').at(-1)) });
   throw new Error(`unexpected fetch ${url.href}`);
@@ -184,8 +185,8 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllEnvs());
 
-const hit = (method: string, path: string, init: { body?: string | Uint8Array; headers?: Record<string, string>; query?: string } = {}) => {
-  const url = new URL(`https://dash.test/api/plugins/github/${path}${init.query ?? ''}`);
+const hit = (method: string, path: string, init: { body?: string | Uint8Array; headers?: Record<string, string>; query?: string; origin?: string } = {}) => {
+  const url = new URL(`${init.origin ?? 'https://dash.test'}/api/plugins/github/${path}${init.query ?? ''}`);
   const request = new Request(url, { method, body: init.body as BodyInit | undefined, headers: init.headers });
   return handle({ request, url, path: path.split('/') });
 };
@@ -244,7 +245,7 @@ describe('connect', () => {
     expect(createHash('sha256').update(runnerKey).digest('hex')).toBe(keyHash);
     expect(nonce).toMatch(/^[0-9a-f]{64}$/);
     expect(installUrl).toBe(`https://github.com/apps/draw-boards/installations/new?state=${nonce}`);
-    expect(response.headers.get('set-cookie')).toBe(`github_connect=${nonce}; HttpOnly; SameSite=Lax; Path=/api/plugins/github/setup; Max-Age=3600; Secure`);
+    expect(response.headers.get('set-cookie')).toBe(`__Host-github_connect=${nonce}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600`);
     expect(JSON.stringify(await connect().then((r) => r.json()))).not.toContain('rcak_');
   });
 
@@ -272,8 +273,8 @@ describe('connect', () => {
 describe('setup', () => {
   const NONCE = 'f'.repeat(64);
   const pending = () => db.installs.push({ workspace_id: 1, installation_id: 0, account: '', runner_key: RUNNER_KEY, service_account_id: 9, nonce: NONCE, nonce_at: ts(1), status: 'pending', jobs_day: 0, jobs_count: 0 });
-  const CLEAR = 'github_connect=; HttpOnly; SameSite=Lax; Path=/api/plugins/github/setup; Max-Age=0; Secure';
-  const setup = (query = `?installation_id=55&code=thecode&state=${NONCE}`, cookie: string | null = `other=1; github_connect=${NONCE}`) =>
+  const CLEAR = '__Host-github_connect=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0';
+  const setup = (query = `?installation_id=55&code=thecode&state=${NONCE}`, cookie: string | null = `other=1; __Host-github_connect=${NONCE}`) =>
     hit('GET', 'setup', { query, headers: cookie === null ? {} : { cookie } });
 
   it('records the install, adds each repository and sends its main job', async () => {
@@ -320,7 +321,7 @@ describe('setup', () => {
     for (const q of ['?code=c&state=' + NONCE, '?installation_id=55&state=' + NONCE, '?installation_id=55&code=c', '?installation_id=x&code=c&state=' + NONCE]) {
       expect((await setup(q)).headers.get('location')).toBe('/workspaces/plugins?github=refused');
     }
-    const unknown = await setup(`?installation_id=55&code=c&state=${'e'.repeat(64)}`, `github_connect=${'e'.repeat(64)}`);
+    const unknown = await setup(`?installation_id=55&code=c&state=${'e'.repeat(64)}`, `__Host-github_connect=${'e'.repeat(64)}`);
     expect(unknown.headers.get('location')).toBe('/workspaces/plugins?github=expired');
     expect(unknown.headers.get('set-cookie')).toBe(CLEAR);
     expect(calls).toEqual([]);
@@ -331,16 +332,22 @@ describe('setup', () => {
 describe('setup cookie', () => {
   const NONCE = 'f'.repeat(64);
   const pending = () => db.installs.push({ workspace_id: 1, installation_id: 0, account: '', runner_key: RUNNER_KEY, service_account_id: 9, nonce: NONCE, nonce_at: ts(1), status: 'pending', jobs_day: 0, jobs_count: 0 });
-  const setup = (headers: Record<string, string>) => hit('GET', 'setup', { query: `?installation_id=55&code=thecode&state=${NONCE}`, headers });
+  const setup = (headers: Record<string, string>, origin?: string) => hit('GET', 'setup', { query: `?installation_id=55&code=thecode&state=${NONCE}`, headers, origin });
+  const PLAIN_CLEAR = 'github_connect=; HttpOnly; SameSite=Lax; Path=/api/plugins/github/setup; Max-Age=0';
 
   it("refuses a return without the connecting browser's cookie, before any code exchange or reducer", async () => {
     pending();
-    for (const headers of [{}, { cookie: `github_connect=${'e'.repeat(64)}` }, { cookie: 'github_connect=' }, { cookie: `x_github_connect=${NONCE}` }]) {
+    // Over https only the __Host- cookie counts: a plain github_connect (which any subdomain could set) is refused.
+    for (const headers of [{}, { cookie: `__Host-github_connect=${'e'.repeat(64)}` }, { cookie: '__Host-github_connect=' }, { cookie: `x__Host-github_connect=${NONCE}` }, { cookie: `github_connect=${NONCE}` }]) {
       const response = await setup(headers);
       expect(response.status).toBe(303);
       expect(response.headers.get('location')).toBe('/workspaces/plugins?github=refused');
-      expect(response.headers.get('set-cookie')).toContain('github_connect=; HttpOnly; SameSite=Lax; Path=/api/plugins/github/setup; Max-Age=0');
+      expect(response.headers.get('set-cookie')).toBe('__Host-github_connect=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
     }
+    // Over plain http (local development) the __Host- cookie does not count either.
+    const plain = await setup({ cookie: `__Host-github_connect=${NONCE}` }, 'http://dash.test');
+    expect(plain.headers.get('location')).toBe('/workspaces/plugins?github=refused');
+    expect(plain.headers.get('set-cookie')).toBe(PLAIN_CLEAR);
     expect(calls).toEqual([]);
     expect(host).toEqual([]);
     expect(db.installs[0].status).toBe('pending');
@@ -348,8 +355,28 @@ describe('setup cookie', () => {
 
   it('proceeds with the matching cookie', async () => {
     pending();
-    const response = await setup({ cookie: `github_connect=${NONCE}` });
+    const response = await setup({ cookie: `__Host-github_connect=${NONCE}` });
     expect(response.headers.get('location')).toBe('/workspaces/plugins?workspace=1&github=connected');
+    expect(reducers()[0]).toBe('github_complete_install');
+  });
+
+  it('behind a proxy that ends TLS (x-forwarded-proto: https) uses the __Host- cookie', async () => {
+    const connect = await hit('POST', 'connect', { origin: 'http://dash.test', body: JSON.stringify({ workspaceId: '1' }), headers: { authorization: 'Bearer person-token', 'x-forwarded-proto': 'https' } });
+    const nonce = calls.at(-1)!.args[3];
+    expect(connect.headers.get('set-cookie')).toBe(`__Host-github_connect=${nonce}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600`);
+    const refused = await setup({ cookie: `github_connect=${nonce}`, 'x-forwarded-proto': 'https' }, 'http://dash.test');
+    expect(refused.headers.get('location')).toBe('/workspaces/plugins?github=refused');
+    expect(refused.headers.get('set-cookie')).toBe('__Host-github_connect=; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
+  });
+
+  it('over plain http (local development) sets and accepts the plain cookie', async () => {
+    const connect = await hit('POST', 'connect', { origin: 'http://dash.test', body: JSON.stringify({ workspaceId: '1' }), headers: { authorization: 'Bearer person-token' } });
+    const nonce = calls.at(-1)!.args[3];
+    expect(connect.headers.get('set-cookie')).toBe(`github_connect=${nonce}; HttpOnly; SameSite=Lax; Path=/api/plugins/github/setup; Max-Age=3600`);
+    calls = [];
+    const response = await hit('GET', 'setup', { origin: 'http://dash.test', query: `?installation_id=55&code=thecode&state=${nonce}`, headers: { cookie: `github_connect=${nonce}` } });
+    expect(response.headers.get('location')).toBe('/workspaces/plugins?workspace=1&github=connected');
+    expect(response.headers.get('set-cookie')).toBe(PLAIN_CLEAR);
     expect(reducers()[0]).toBe('github_complete_install');
   });
 });
@@ -378,8 +405,17 @@ describe('webhook', () => {
     expect(reducers()).toEqual(['github_open_pull', 'github_reserve_job']);
     expect(calls[0].args).toEqual([7, 12, 'Add billing', SHA('a'), SHA('e')]);
     expect(runner).toHaveLength(1);
-    expect(runner[0].body).toMatchObject({ kind: 'pull', pull: 12, title: 'Add billing', baseSha: SHA('a'), headSha: SHA('e'), board: `https://canvas.test/#b=${db.pulls[0].board_slug}` });
+    expect(runner[0].body).toMatchObject({ kind: 'pull', pull: 12, title: 'Add billing', headSha: SHA('e'), board: `https://canvas.test/#b=${db.pulls[0].board_slug}` });
     expect(db.pulls[0].board_slug).not.toBe('main-board');
+  });
+
+  it("a pull job's baseSha is the merge base of the base it opened on and its head, asked with the job's clone token", async () => {
+    connected();
+    await signed('pull_request', pr('opened'));
+    const compare = host.filter((h) => h.url.includes('/compare/'));
+    expect(compare.map((h) => [h.url, h.auth])).toEqual([[`https://api.github.com/repos/acme/app/compare/${SHA('a')}...${SHA('e')}`, `Bearer ${CLONE}`]]);
+    expect(runner[0].body.baseSha).toBe(SHA('9'));
+    expect(db.pulls[0].base_sha).toBe(SHA('a'));
   });
 
   it("a fork's pull request and a draft get no board", async () => {
@@ -475,6 +511,26 @@ describe('webhook', () => {
     expect(calls.at(-1)).toMatchObject({ path: 'github_remove_repo', args: [8] });
     await signed('installation', { action: 'deleted', installation: { id: 55 } });
     expect(calls.at(-1)).toMatchObject({ path: 'github_uninstall', args: [55] });
+  });
+
+  it('a re-added repository whose main board is drawn gets an update from the drawn commit, not a second whole drawing', async () => {
+    connected();
+    await signed('installation_repositories', { action: 'removed', installation: { id: 55 }, repositories_removed: [{ id: 7 }] });
+    await signed('installation_repositories', { action: 'added', installation: { id: 55 }, repositories_added: [{ id: 7, full_name: 'acme/app' }] });
+    expect(reducers().slice(-2)).toEqual(['github_add_repo', 'github_reserve_job']);
+    expect(runner).toHaveLength(1);
+    expect(runner[0].body).toMatchObject({ kind: 'update', baseSha: SHA('a'), headSha: SHA('d') });
+  });
+
+  it("a pull job the runner does not accept says so in the pull request's comment", async () => {
+    connected();
+    runnerAnswer = () => new Response('busy', { status: 503 });
+    await signed('pull_request', pr('opened'));
+    expect(db.pulls[0].state).toBe('failed');
+    const post = host.find((h) => h.method === 'POST' && h.url.endsWith('/issues/12/comments'))!;
+    expect(post.auth).toBe(`Bearer ${COMMENT}`);
+    expect(post.body.body).toBe(`The board for this pull request could not be drawn. The next push tries again.\n\n**Board of this pull request:** https://canvas.test/#b=${db.pulls[0].board_slug}`);
+    expect(db.pulls[0].comment_id).toBe(900);
   });
 
   it('answers 200 to other events and unknown repositories', async () => {

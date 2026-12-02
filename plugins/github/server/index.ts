@@ -1,9 +1,9 @@
 // GitHub plugin, server side (PLUGINS.md, "## GitHub"): connect a workspace, receive the code host's
 // deliveries, send drawing jobs and take the runner's callback. The module part decides what may change.
 import { json, bearer, fail, env, callAs, sqlAs, DbError, log, notConfigured, type PluginRequest } from '@draw/server';
-import { headOf, installationRepos, upsertComment, userSeesInstallation, verifySignature } from './github-api';
-import { appToken, isRule, linkOf, send, service } from './jobs';
-import { installByNonce, installIn, jobOf, JOB_ID, NONCE, pullOf, repoOf, waitingPulls, type Pull, type Repo } from './state';
+import { headOf, installationRepos, userSeesInstallation, verifySignature } from './github-api';
+import { appToken, comment, isRule, send, service } from './jobs';
+import { installByNonce, installIn, jobOf, JOB_ID, NONCE, pullOf, repoOf, waitingPulls, type Repo } from './state';
 
 const SETTINGS = ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET', 'GITHUB_APP_SLUG', 'GITHUB_APP_CLIENT_ID',
   'GITHUB_APP_CLIENT_SECRET', 'GITHUB_RUNNER_URL', 'GITHUB_RUNNER_SECRET', 'GITHUB_CALLBACK_URL', 'SPACETIMEDB_SERVICE_TOKEN'];
@@ -47,11 +47,19 @@ async function newKey() {
 }
 
 // The state also lives in the browser that pressed Connect: a link passed to someone else cannot attach their installation.
-const COOKIE = 'github_connect';
-const stateCookie = (value: string, maxAge: number, url: URL) =>
-  `${COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=/api/plugins/github/setup; Max-Age=${maxAge}${url.protocol === 'https:' ? '; Secure' : ''}`;
-const cookieOf = (request: Request) =>
-  request.headers.get('cookie')?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) ?? '';
+// Over https (directly, or behind the proxy that ends TLS) the __Host- prefix keeps a subdomain from planting it.
+const isHttps = (request: Request, url: URL) => url.protocol === 'https:' || request.headers.get('x-forwarded-proto') === 'https';
+const stateCookie = (value: string, maxAge: number, https: boolean) => https
+  ? `__Host-github_connect=${value}; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}`
+  : `github_connect=${value}; HttpOnly; SameSite=Lax; Path=/api/plugins/github/setup; Max-Age=${maxAge}`;
+const cookieOf = (request: Request, https: boolean) => {
+  const name = https ? '__Host-github_connect' : 'github_connect';
+  for (const part of request.headers.get('cookie')?.split(';') ?? []) {
+    const at = part.indexOf('=');
+    if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim();
+  }
+  return '';
+};
 
 /** Connect, as the owner or admin: a service account and key for the runner (once per workspace), then the install link. */
 async function connect({ request, url }: PluginRequest) {
@@ -77,7 +85,7 @@ async function connect({ request, url }: PluginRequest) {
     }
     return json(
       { installUrl: `https://github.com/apps/${encodeURIComponent(env.GITHUB_APP_SLUG!)}/installations/new?state=${nonce}` },
-      { headers: { 'set-cookie': stateCookie(nonce, 3600, url) } },
+      { headers: { 'set-cookie': stateCookie(nonce, 3600, isHttps(request, url)) } },
     );
   } catch (e) {
     return failure(e, 'github.setup');
@@ -89,16 +97,17 @@ async function connect({ request, url }: PluginRequest) {
  * person's code-host account must see the installation. Only then does the service change anything.
  */
 async function setup({ request, url }: PluginRequest) {
+  const https = isHttps(request, url);
   const page = (outcome: string, workspaceId?: bigint) => new Response(null, {
     status: 303,
     headers: {
       location: `/workspaces/plugins?${workspaceId === undefined ? '' : `workspace=${workspaceId}&`}github=${outcome}`,
-      'set-cookie': stateCookie('', 0, url),
+      'set-cookie': stateCookie('', 0, https),
     },
   });
   const id = url.searchParams.get('installation_id'), code = url.searchParams.get('code'), state = url.searchParams.get('state') ?? '';
   if (!isId(id) || !code || !NONCE.test(state)) return page('refused');
-  if (!(await sameSecret(cookieOf(request), state))) {
+  if (!(await sameSecret(cookieOf(request, https), state))) {
     log('warn', 'github.setup', { outcome: 'refused', reason: 'cookie' });
     return page('refused');
   }
@@ -142,7 +151,9 @@ async function addRepos(installationId: bigint, token: string, repos: { id: bigi
       await callAs(service(), 'github_add_repo', [installationId, r.id, r.fullName, r.defaultBranch]);
       const repo = await repoOf(r.id);
       if (!repo || repo.status !== 'drawing' || repo.jobId) continue;
-      await send('main', repo, undefined, { head: await headOf(token, r.fullName, r.defaultBranch) });
+      const head = await headOf(token, r.fullName, r.defaultBranch);
+      // A re-added repository keeps its drawn board: it gets an update, never a second whole drawing.
+      await send(repo.mainSha ? 'update' : 'main', repo, undefined, { base: repo.mainSha || undefined, head });
     } catch (e) {
       log('warn', event, { repoId: String(r.id), outcome: isRule(e) ? 'refused' : 'failed' }, e);
     }
@@ -249,17 +260,6 @@ async function callback({ request }: PluginRequest) {
     log('error', 'github.callback', { ...fields, outcome: 'failed' }, e);
   }
   return ok();
-}
-
-/** One comment per pull request, edited in place. */
-async function comment(repo: Repo, pull: Pull, status: 'ready' | 'failed') {
-  const line = pull.boardSlug ? `**Board of this pull request:** ${linkOf(pull.boardSlug)}` : '';
-  const text = status === 'ready'
-    ? `${line}\n\nGreen is added, orange is changed, red is removed.`
-    : `The board for this pull request could not be drawn. The next push tries again.${line ? `\n\n${line}` : ''}`;
-  const token = await appToken(repo.installationId, { repositoryId: repo.repoId, write: true });
-  const id = await upsertComment(token, repo.fullName, pull.number, pull.commentId, text);
-  if (id !== pull.commentId) await callAs(service(), 'github_set_comment', [pull.id, id]);
 }
 
 /** The main board is drawn: each waiting pull request gets its copy (open again) and its job. */

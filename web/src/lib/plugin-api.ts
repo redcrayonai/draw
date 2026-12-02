@@ -1,3 +1,5 @@
+// Import-order trap: plugin web parts are loaded by the registry that `stdb` imports, so this file and `stdb`
+// form a cycle. It is safe only while nothing here or in a plugin's web part calls a `stdb` export at module top level.
 import type { Component } from 'svelte';
 import type { DbConnection } from '../module_bindings';
 
