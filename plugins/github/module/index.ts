@@ -148,6 +148,10 @@ export function features(db: any, api: ModuleApi): any {
         mainSha: '', pendingSha: '', mode: 'frozen', status: 'drawing', jobId: '', sentAt: Timestamp.UNIX_EPOCH, error: '',
       };
       if (old) ctx.db.githubRepo.repoId.update(row); else ctx.db.githubRepo.insert(row);
+      // Moved from another workspace: its pulls drop that workspace's boards; an open one's next event copies the new main board.
+      if (old) for (const pull of [...ctx.db.githubPull.repoId.filter(repoId)]) {
+        ctx.db.githubPull.id.update({ ...pull, boardId: 0n, boardSlug: '', jobId: '', drawnSha: '', state: 'closed' });
+      }
     }),
 
     githubOpenPull: reducer({ repoId: t.u64(), number: t.u32(), title: t.string(), baseSha: t.string(), headSha: t.string() }, (ctx: any, { repoId, number, title, baseSha, headSha }: any) => {
@@ -165,9 +169,10 @@ export function features(db: any, api: ModuleApi): any {
       }
       // A repeated delivery: already drawn or already sent at this head.
       if ((old.state === 'ready' && headSha === old.drawnSha) || (old.state === 'sent' && headSha === old.headSha)) return;
-      // Anything else queues the head; dropping jobId makes an earlier job's callback a no-op, so a callback's head is the row's.
-      const next = old.state !== 'waiting' ? { state: 'queued', jobId: '' } : repo.status === 'ready' ? copy() : {};
-      ctx.db.githubPull.id.update({ ...old, title, headSha, ...next });
+      // Anything else queues the head, on its board or on a fresh copy (a pull closed while waiting, or moved with its repository).
+      // Dropping jobId makes an earlier job's callback a no-op, so a callback's head is the row's.
+      const next = old.boardId !== 0n ? { state: 'queued' } : repo.status === 'ready' ? copy() : { state: 'waiting' };
+      ctx.db.githubPull.id.update({ ...old, title, headSha, ...next, jobId: '' });
     }),
 
     githubReserveJob: reducer({ kind: t.string(), repoId: t.u64(), number: t.u32(), jobId: t.string(), sha: t.string() }, (ctx: any, { kind, repoId, number, jobId, sha }: any) => {
@@ -177,6 +182,7 @@ export function features(db: any, api: ModuleApi): any {
       on(ctx, repo.workspaceId);
       const pull = kind === 'pull' ? pullOf(ctx, repoId, number) : undefined;
       if (kind === 'pull' && !pull) fail('this pull request is unknown');
+      if (pull && pull.boardId === 0n) fail('this pull request has no board yet');
       const install = ctx.db.githubInstall.workspaceId.find(repo.workspaceId);
       if (!install) fail('this workspace is not connected');
       const today = day(ctx), used = install.jobsDay === today ? install.jobsCount : 0;

@@ -236,6 +236,55 @@ test('open pull: waits while the main board is drawing', async () => {
   assert.notEqual(q.boardId, 0);
 });
 
+test('open pull: a pull closed while waiting gets its copy when reopened', async () => {
+  const c = await connected('gh-reopen');
+  const { R } = await repo(c, { drawing: true });
+  await ok(service, 'github_open_pull', [R, 8, 'Waits', sha(), sha()]);
+  await ok(service, 'github_close_pull', [R, 8]);
+  const job = `main-${randomUUID()}`;
+  await ok(service, 'github_reserve_job', ['main', R, 0, job, sha()]);
+  await ok(service, 'github_job_done', [job, 'ready', '']);
+  const [closed] = await pullRows(R);
+  await ok(service, 'github_open_pull', [R, 8, 'Waits', closed.baseSha, closed.headSha]);
+  const [p] = await pullRows(R);
+  assert.equal(p.state, 'queued');
+  assert.notEqual(p.boardId, 0);
+});
+
+test('reserve job: a pull without a board is refused', async () => {
+  const c = await connected('gh-noboard');
+  const { R } = await repo(c, { drawing: true });
+  await ok(service, 'github_open_pull', [R, 9, 'Waits', sha(), sha()]);
+  await denied(service, 'github_reserve_job', ['pull', R, 9, `nb-${RUN}`, sha()], 'github rule: this pull request has no board yet');
+  assert.equal((await pullRows(R))[0].state, 'waiting');
+});
+
+test('add repo: a repository moved to another workspace drops its old pull boards', async () => {
+  const A = await connected('gh-move-a');
+  const { R, B } = await repo(A);
+  await ok(service, 'github_open_pull', [R, 4, 'Moves', sha(), sha()]);
+  await ok(service, 'github_set_comment', [(await pullRows(R))[0].id, 77n]);
+  const [old] = await pullRows(R);
+  await ok(service, 'github_remove_repo', [R]);
+  const NB = await connected('gh-move-b');
+  await ok(service, 'github_add_repo', [NB.I, R, named('owner/repo'), 'main']);
+  const moved = await repoRow(R);
+  assert.deepEqual([moved.workspaceId, moved.status], [NB.W, 'drawing']);
+  assert.notEqual(moved.boardId, B);
+  const [p] = await pullRows(R);
+  assert.deepEqual([p.id, p.state, p.boardId, p.boardSlug, p.jobId, p.drawnSha, p.commentId], [old.id, 'closed', 0, '', '', '', 77]);
+  // Its next event waits for the new main board, then copies it into the new workspace.
+  await ok(service, 'github_open_pull', [R, 4, 'Moves', p.baseSha, p.headSha]);
+  assert.deepEqual([(await pullRows(R))[0].state, (await pullRows(R))[0].boardId], ['waiting', 0]);
+  const job = `main-${randomUUID()}`;
+  await ok(service, 'github_reserve_job', ['main', R, 0, job, sha()]);
+  await ok(service, 'github_job_done', [job, 'ready', '']);
+  await ok(service, 'github_open_pull', [R, 4, 'Moves', p.baseSha, p.headSha]);
+  const [q] = await pullRows(R);
+  assert.equal(q.state, 'queued');
+  assert.deepEqual((await sql(OWNER, `SELECT workspace_id FROM board_workspace WHERE board_id = ${q.boardId}`)).map(s => s.workspaceId), [NB.W]);
+});
+
 test('open pull: copies the main board', async () => {
   const c = await connected('gh-copy');
   const { R, B } = await repo(c);
