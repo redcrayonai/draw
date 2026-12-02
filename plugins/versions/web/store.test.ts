@@ -2,6 +2,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 import { Identity, Timestamp } from 'spacetimedb';
 import type { DbConnection } from '@draw/client';
+// The client pulls in every plugin's web part, which pull the client back in; this test needs none of them.
+vi.mock('$lib/plugin-mounts', () => ({ attachPluginParts: () => {}, resetPluginParts: () => {} }));
 import { attach, boardVersions, reset } from './store';
 
 const version = (id: bigint) => ({ id, workspaceId: 4n, boardId: 2n, boardName: 'Payments', objectKey: 'k', sha256: 's', bytes: 10n, formatVersion: 1,

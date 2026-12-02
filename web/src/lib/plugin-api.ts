@@ -9,7 +9,7 @@ export { myWorkspaces } from './workspaces';
 export { default as Button } from './components/Button.svelte';
 export { writable } from 'svelte/store';
 export type { DbConnection } from '../module_bindings';
-export type { MyBoardVersion } from '../module_bindings/types';
+export type { MyBoardVersion, MyGithubInstall, MyGithubRepo } from '../module_bindings/types';
 
 export type BoardPanelProps = { boardId: bigint; workspaceId: bigint; canEdit: boolean; disabled: boolean };
 export type WorkspacePanelProps = { workspaceId: bigint; canManage: boolean; disabled: boolean };
