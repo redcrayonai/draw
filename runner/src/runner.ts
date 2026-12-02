@@ -97,14 +97,18 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
 
 const firstDraw = ({ baseSha: _base, ...job }: Job): Job => ({ ...job, kind: 'main' });
 const queueKey = (job: Job) => `${job.repository}#${job.kind === 'pull' ? job.pull : 'main'}`;
+// shortcut: the clone token is minted when the job is sent, not when it starts, and lasts under an hour; a job queued longer is
+// refused. Upgrade to a token route the runner calls when a job starts if queues grow past that.
+const MAX_WAIT_MS = 45 * 60_000;
 
-export function createRunner(config: { secret: string; callbackUrl: string; runJob?: (job: Job) => Promise<void>; fetch?: typeof fetch }): Server {
+export function createRunner(config: { secret: string; callbackUrl: string; runJob?: (job: Job) => Promise<void>; fetch?: typeof fetch; now?: () => number }): Server {
   if (!config.secret) throw new Error('GITHUB_RUNNER_SECRET is required');
   const callback = new URL(config.callbackUrl);
   if (!['http:', 'https:'].includes(callback.protocol) || callback.username || callback.password) throw new Error('GITHUB_CALLBACK_URL must be an HTTP(S) URL without credentials');
   const run = config.runJob ?? runJob;
   const request = config.fetch ?? fetch;
-  const queued: Job[] = [];
+  const now = config.now ?? Date.now;
+  const queued: { job: Job; at: number }[] = [];
   let running = false;
 
   const finish = async (job: Job, error?: unknown) => {
@@ -124,7 +128,9 @@ export function createRunner(config: { secret: string; callbackUrl: string; runJ
   const pump = async () => {
     if (running) return;
     running = true;
-    for (let job = queued.shift(); job; job = queued.shift()) {
+    for (let next = queued.shift(); next; next = queued.shift()) {
+      const { job, at } = next;
+      if (now() - at > MAX_WAIT_MS) { await finish(job, new Error('This job waited too long for the runner. Try again.')); continue; }
       let failure: unknown;
       try { await run(job); } catch (error) { failure = error ?? new Error('job failed'); }
       await finish(job, failure);
@@ -142,11 +148,12 @@ export function createRunner(config: { secret: string; callbackUrl: string; runJ
       let job: Job;
       try { job = validateJob(await readBody(req), config.callbackUrl); }
       catch (error) { send(400, { error: message(error).slice(0, 200) }); return; }
-      const same = queued.findIndex(q => queueKey(q) === queueKey(job));
+      const same = queued.findIndex(q => queueKey(q.job) === queueKey(job));
       // The older queued job is dropped and gets no callback; a first draw still waiting stays a first draw, at the newer commit.
-      if (same >= 0) queued[same] = queued[same].kind === 'main' && job.kind === 'update' ? firstDraw(job) : job;
+      // The newer job carries a fresh clone token, so its wait starts now.
+      if (same >= 0) queued[same] = { job: queued[same].job.kind === 'main' && job.kind === 'update' ? firstDraw(job) : job, at: now() };
       else if (queued.length >= 20) { send(503, { error: 'The runner queue is full; retry later' }); return; }
-      else queued.push(job);
+      else queued.push({ job, at: now() });
       send(202, { jobId: job.jobId, status: 'queued' });
       void pump();
     })().catch(error => { if (!res.headersSent) send(500, { error: message(error).slice(0, 200) }); else res.end(); });

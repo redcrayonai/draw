@@ -8,9 +8,11 @@ Every node has a doc: what the component does, in one or two plain sentences.
 Place every node on the 4 px grid: x, y, width and height are multiples of 4.`;
 
 const MAIN = `Draw the repository's architecture: 12 to 20 components, in groups, and the flows between them.
-Give a node at most four edges: the four that best explain the system.`;
+Give a node at most four edges: the four that best explain the system.
+If the board already has nodes, bring them in line with this commit instead of drawing a second copy.`;
 
-const PULL = `The board is a copy of the repository's main board. Change only what this pull request touches:
+const PULL = `The board is a copy of the repository's main board. It may already show an earlier commit of this pull request: remove the color from, and restore, anything the pull request no longer changes, and keep exactly one note.
+Change only what this pull request touches:
 - Added nodes and edges are green.
 - Changed nodes and edges are orange, and a changed node's doc says what it does now and what the pull request changed.
 - Removed nodes and edges stay on the board and turn red.

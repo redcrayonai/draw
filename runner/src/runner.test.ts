@@ -30,14 +30,14 @@ test('validateJob accepts a full pull job and refuses bad ones', () => {
   assert.deepEqual(validateJob({ ...main, kind: 'main' }, callbackUrl), { ...main, kind: 'main' });
 });
 
-async function harness(runJob: (job: Job) => Promise<void>) {
+async function harness(runJob: (job: Job) => Promise<void>, now?: () => number) {
   const callbacks: { auth?: string; body: Record<string, unknown> }[] = [];
   const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
     assert.equal(String(input), callbackUrl);
     callbacks.push({ auth: (init?.headers as Record<string, string>).authorization, body: JSON.parse(String(init?.body)) });
     return new Response(null, { status: 204 });
   }) as typeof fetch;
-  const server = createRunner({ secret: 'test-secret', callbackUrl, runJob, fetch: fakeFetch });
+  const server = createRunner({ secret: 'test-secret', callbackUrl, runJob, fetch: fakeFetch, now });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   const post = (body: unknown, token = 'test-secret') => fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -98,6 +98,25 @@ test('an update replaces a queued first draw but keeps it a first draw', async (
   } finally { await h.close(); }
 });
 
+test('a job that waited over 45 minutes in the queue is not started and calls back failed', async () => {
+  let clock = 0;
+  let release!: () => void;
+  const started: string[] = [];
+  const h = await harness(async request => { started.push(request.jobId); if (started.length === 1) await new Promise<void>(resolve => { release = resolve; }); }, () => clock);
+  try {
+    assert.equal((await h.post({ ...job, jobId: 'long' })).status, 202);
+    assert.equal((await h.post({ ...job, jobId: 'old', pull: 2 })).status, 202);
+    clock = 44 * 60_000;
+    assert.equal((await h.post({ ...job, jobId: 'fresh', pull: 3 })).status, 202);
+    clock = 46 * 60_000;
+    release();
+    await tick();
+    assert.deepEqual(started, ['long', 'fresh']);
+    assert.deepEqual(h.callbacks.find(c => c.body.jobId === 'old')?.body, { jobId: 'old', status: 'failed', error: 'This job waited too long for the runner. Try again.' });
+    assert.equal(h.callbacks.length, 3);
+  } finally { await h.close(); }
+});
+
 test('a failed job calls back failed with the job secrets removed', async () => {
   const h = await harness(async request => { throw new Error('x ' + request.cloneToken + ' ' + request.boardKey); });
   try {
@@ -121,6 +140,16 @@ test('the pull prompt names the colors and quotes the title, never a secret', ()
   assert.ok(!text.includes(job.cloneToken) && !text.includes(job.boardKey));
   assert.ok(prompt({ ...job, title: 'x'.repeat(500) }).length < prompt(job).length + 220, 'the title is cut at 200 characters');
   assert.ok(!/anthropic|claude|postgres|spacetime|cloudflare/i.test(prompt({ ...job, kind: 'main' }) + text));
+});
+
+test('the main prompt brings an already drawn board in line instead of drawing a second copy', () => {
+  const text = prompt({ ...job, kind: 'main' });
+  for (const words of ['already has nodes', 'in line with this commit', 'second copy']) assert.ok(text.includes(words), words);
+});
+
+test('the pull prompt allows for an earlier commit of the same pull request already on the board', () => {
+  const text = prompt(job);
+  for (const words of ['earlier commit of this pull request', 'no longer changes', 'exactly one note']) assert.ok(text.includes(words), words);
 });
 
 test('draw starts the agent with only PATH, HOME and the model key, and rejects on is_error', async () => {
