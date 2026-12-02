@@ -192,7 +192,8 @@ services:
       PORT: "8788"
       GITHUB_RUNNER_SECRET: *github-secret
       GITHUB_CALLBACK_URL: *github-callback
-      RUNNER_MCP_URL: http://mcp:8788/mcp
+      # the agent server's public address: it answers only its own host, and Caddy's alias keeps the call inside the stack
+      RUNNER_MCP_URL: https://mcp.${DOMAIN}/mcp
       RUNNER_MODEL_KEY: ${RUNNER_MODEL_KEY:-}
       RUNNER_MODEL: ${RUNNER_MODEL:-}
       RUNNER_MAX_USD: ${RUNNER_MAX_USD:-}
@@ -202,7 +203,7 @@ services:
       - /tmp:size=${RUNNER_TMP_SIZE:-2g}
     # the tmpfs counts toward this
     mem_limit: ${RUNNER_MEM_LIMIT:-6g}
-    depends_on: [mcp]
+    depends_on: [caddy]
 
 configs:
   caddyfile:

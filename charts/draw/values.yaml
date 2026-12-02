@@ -112,6 +112,9 @@ github:
   model: ""
   maxUsd: ""
   jobMinutes: ""
+  # The agent server's address for the runner; empty = https://mcp.<domain>/mcp (it answers only its own host).
+  # The runner reaches it through the ingress: it must resolve from inside the cluster. Override if it does not.
+  mcpUrl: ""
 
 runner:
   # Repositories are checked out under /tmp, a memory-backed volume.

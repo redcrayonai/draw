@@ -124,6 +124,10 @@ separate service, the runner, reads the code and draws the boards.
 5. A workspace owner or admin turns the plugin on under **Settings › Plugins**
    and presses **Connect**, then picks repositories on GitHub.
 
+On Kubernetes the runner reaches the agent server at `https://mcp.<domain>/mcp`
+through the ingress; that address must resolve from inside the cluster, or set
+`github.mcpUrl`.
+
 The runner needs outbound access to the code host and the model provider, and
 nothing inbound: only the dashboard calls it, over the stack's network, and
 GitHub reaches only the dashboard.

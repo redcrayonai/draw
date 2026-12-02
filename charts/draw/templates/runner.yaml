@@ -1,5 +1,7 @@
 {{- if .Values.github.appId }}
 {{- $name := include "draw.name" . -}}
+{{- $_ := required "set github.modelKey: the runner's agent needs the key of its model provider" .Values.github.modelKey -}}
+{{- $_ = required "set github.privateKey, webhookSecret, clientSecret, slug and clientId with github.appId" (and .Values.github.privateKey .Values.github.webhookSecret .Values.github.clientSecret .Values.github.slug .Values.github.clientId) -}}
 {{ include "draw.service" (list . "runner" 8788) }}
 ---
 apiVersion: apps/v1
@@ -23,7 +25,7 @@ spec:
           env:
             - { name: PORT, value: "8788" }
             - { name: GITHUB_CALLBACK_URL, value: "http://{{ $name }}-dashboard:5174/api/plugins/github/callback" }
-            - { name: RUNNER_MCP_URL, value: "http://{{ $name }}-mcp:8080/mcp" }
+            - { name: RUNNER_MCP_URL, value: {{ default (printf "https://mcp.%s/mcp" (include "draw.domain" .)) .Values.github.mcpUrl | quote }} }
             - { name: RUNNER_MODEL, value: {{ .Values.github.model | quote }} }
             - { name: RUNNER_MAX_USD, value: {{ .Values.github.maxUsd | quote }} }
             - { name: RUNNER_JOB_MINUTES, value: {{ .Values.github.jobMinutes | quote }} }
