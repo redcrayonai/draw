@@ -3,6 +3,23 @@ import type { ServerPart } from './plugin-api';
 import * as plugin_versions from '../../../../plugins/versions/server/index';
 export const PLUGIN_LIST: { id: string; name: string; description: string; settings: string[]; canvasSettings: string[]; server?: ServerPart }[] = [
 {
+  "id": "github",
+  "name": "GitHub",
+  "description": "A board of each connected repository, and a board for every pull request that shows what it changes.",
+  "settings": [
+    "GITHUB_APP_ID",
+    "GITHUB_APP_PRIVATE_KEY",
+    "GITHUB_WEBHOOK_SECRET",
+    "GITHUB_APP_SLUG",
+    "GITHUB_APP_CLIENT_ID",
+    "GITHUB_APP_CLIENT_SECRET",
+    "GITHUB_RUNNER_URL",
+    "GITHUB_RUNNER_SECRET",
+    "GITHUB_CALLBACK_URL"
+  ],
+  "canvasSettings": []
+},
+{
   "id": "versions",
   "name": "Versions",
   "description": "Save versions of a board. Restore any one as a new private board; the original stays as it is.",

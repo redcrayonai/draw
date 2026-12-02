@@ -513,6 +513,56 @@ export const FolderTeamGrant = __t.object("FolderTeamGrant", {
 });
 export type FolderTeamGrant = __Infer<typeof FolderTeamGrant>;
 
+export const GithubInstall = __t.object("GithubInstall", {
+  workspaceId: __t.u64(),
+  installationId: __t.u64(),
+  account: __t.string(),
+  runnerKey: __t.string(),
+  serviceAccountId: __t.u64(),
+  nonce: __t.string(),
+  nonceAt: __t.timestamp(),
+  status: __t.string(),
+  jobsDay: __t.u32(),
+  jobsCount: __t.u32(),
+});
+export type GithubInstall = __Infer<typeof GithubInstall>;
+
+export const GithubPull = __t.object("GithubPull", {
+  id: __t.u64(),
+  repoId: __t.u64(),
+  number: __t.u32(),
+  title: __t.string(),
+  boardId: __t.u64(),
+  boardSlug: __t.string(),
+  baseSha: __t.string(),
+  headSha: __t.string(),
+  drawnSha: __t.string(),
+  state: __t.string(),
+  jobId: __t.string(),
+  sentAt: __t.timestamp(),
+  commentId: __t.u64(),
+  error: __t.string(),
+});
+export type GithubPull = __Infer<typeof GithubPull>;
+
+export const GithubRepo = __t.object("GithubRepo", {
+  repoId: __t.u64(),
+  workspaceId: __t.u64(),
+  installationId: __t.u64(),
+  fullName: __t.string(),
+  defaultBranch: __t.string(),
+  boardId: __t.u64(),
+  boardSlug: __t.string(),
+  mainSha: __t.string(),
+  pendingSha: __t.string(),
+  mode: __t.string(),
+  status: __t.string(),
+  jobId: __t.string(),
+  sentAt: __t.timestamp(),
+  error: __t.string(),
+});
+export type GithubRepo = __Infer<typeof GithubRepo>;
+
 export const GuestBoard = __t.object("GuestBoard", {
   identity: __t.identity(),
   boardId: __t.u64(),

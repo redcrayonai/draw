@@ -1,0 +1,21 @@
+{
+  "id": "github",
+  "name": "GitHub",
+  "description": "A board of each connected repository, and a board for every pull request that shows what it changes.",
+  "settings": [
+    "GITHUB_APP_ID",
+    "GITHUB_APP_PRIVATE_KEY",
+    "GITHUB_WEBHOOK_SECRET",
+    "GITHUB_APP_SLUG",
+    "GITHUB_APP_CLIENT_ID",
+    "GITHUB_APP_CLIENT_SECRET",
+    "GITHUB_RUNNER_URL",
+    "GITHUB_RUNNER_SECRET",
+    "GITHUB_CALLBACK_URL"
+  ],
+  "tables": {
+    "githubInstall": { "why": "the code-host installation and the runner's key" },
+    "githubRepo": { "why": "which repository a main board shows", "board": "outlives" },
+    "githubPull": { "why": "which pull request a board shows", "board": "outlives" }
+  }
+}
