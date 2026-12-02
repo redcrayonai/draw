@@ -6,6 +6,7 @@ export const SENDER_ERRORS: readonly RegExp[] = [
   /^This link is no longer shared\.$/,
   /^[^]*? '[^]*?' is not a 40- or 64-character lowercase hex sha$/,
   /^[^]*? '[^]*?' is not allowed; must be one of: [^]*?$/,
+  /^[^]*?: sign in with a human account$/,
   /^[^]*?: source path '[^]*?' does not exist in the repo imported for board [^]*?$/,
   /^a change note reader's code ref must contain its subject's column or an alias$/,
   /^a change note subject takes at most 16 aliases of at most 100 characters each$/,
