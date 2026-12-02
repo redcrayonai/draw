@@ -78,6 +78,17 @@ import MarkCheckpointReducer from "./mark_checkpoint_reducer";
 import MarkRepliesReadReducer from "./mark_replies_read_reducer";
 import MergeArchitectureProposalReducer from "./merge_architecture_proposal_reducer";
 import MoveNodeReducer from "./move_node_reducer";
+import CreateFolderReducer from "./create_folder_reducer";
+import RenameFolderReducer from "./rename_folder_reducer";
+import DeleteFolderReducer from "./delete_folder_reducer";
+import MoveFolderReducer from "./move_folder_reducer";
+import MoveBoardToFolderReducer from "./move_board_to_folder_reducer";
+import CreateFolderBoardReducer from "./create_folder_board_reducer";
+import SetFolderAccessReducer from "./set_folder_access_reducer";
+import SetFolderMemberReducer from "./set_folder_member_reducer";
+import SetFolderTeamReducer from "./set_folder_team_reducer";
+import SetBoardTagsReducer from "./set_board_tags_reducer";
+import SetFolderTagsReducer from "./set_folder_tags_reducer";
 import EnsurePersonalWorkspaceReducer from "./ensure_personal_workspace_reducer";
 import CreateWorkspaceReducer from "./create_workspace_reducer";
 import RenameWorkspaceReducer from "./rename_workspace_reducer";
@@ -191,12 +202,18 @@ import MyArchitectureHistoriesRow from "./my_architecture_histories_table";
 import MyBoardAccessRow from "./my_board_access_table";
 import MyBoardCreationsRow from "./my_board_creations_table";
 import MyBoardEmbedsRow from "./my_board_embeds_table";
+import MyBoardFoldersRow from "./my_board_folders_table";
 import MyBoardPermissionsRow from "./my_board_permissions_table";
 import MyBoardSlugsRow from "./my_board_slugs_table";
+import MyBoardTagsRow from "./my_board_tags_table";
 import MyBoardVersionsRow from "./my_board_versions_table";
 import MyBoardsRow from "./my_boards_table";
 import MyChartEmbedsRow from "./my_chart_embeds_table";
 import MyCodeConsentRow from "./my_code_consent_table";
+import MyFolderGrantsRow from "./my_folder_grants_table";
+import MyFolderTagsRow from "./my_folder_tags_table";
+import MyFolderTeamGrantsRow from "./my_folder_team_grants_table";
+import MyFoldersRow from "./my_folders_table";
 import MyGuestBoardRow from "./my_guest_board_table";
 import MyIncidentsRow from "./my_incidents_table";
 import MyLibraryRow from "./my_library_table";
@@ -319,6 +336,13 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyBoardEmbedsRow),
+  myBoardFolders: __table({
+    name: 'my_board_folders',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyBoardFoldersRow),
   myBoardPermissions: __table({
     name: 'my_board_permissions',
     indexes: [
@@ -333,6 +357,13 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyBoardSlugsRow),
+  myBoardTags: __table({
+    name: 'my_board_tags',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyBoardTagsRow),
   myBoardVersions: __table({
     name: 'my_board_versions',
     indexes: [
@@ -361,6 +392,34 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyCodeConsentRow),
+  myFolderGrants: __table({
+    name: 'my_folder_grants',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyFolderGrantsRow),
+  myFolderTags: __table({
+    name: 'my_folder_tags',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyFolderTagsRow),
+  myFolderTeamGrants: __table({
+    name: 'my_folder_team_grants',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyFolderTeamGrantsRow),
+  myFolders: __table({
+    name: 'my_folders',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyFoldersRow),
   myGuestBoard: __table({
     name: 'my_guest_board',
     indexes: [
@@ -787,6 +846,17 @@ const reducersSchema = __reducers(
   __reducerSchema("mark_replies_read", MarkRepliesReadReducer),
   __reducerSchema("merge_architecture_proposal", MergeArchitectureProposalReducer),
   __reducerSchema("move_node", MoveNodeReducer),
+  __reducerSchema("create_folder", CreateFolderReducer),
+  __reducerSchema("rename_folder", RenameFolderReducer),
+  __reducerSchema("delete_folder", DeleteFolderReducer),
+  __reducerSchema("move_folder", MoveFolderReducer),
+  __reducerSchema("move_board_to_folder", MoveBoardToFolderReducer),
+  __reducerSchema("create_folder_board", CreateFolderBoardReducer),
+  __reducerSchema("set_folder_access", SetFolderAccessReducer),
+  __reducerSchema("set_folder_member", SetFolderMemberReducer),
+  __reducerSchema("set_folder_team", SetFolderTeamReducer),
+  __reducerSchema("set_board_tags", SetBoardTagsReducer),
+  __reducerSchema("set_folder_tags", SetFolderTagsReducer),
   __reducerSchema("ensure_personal_workspace", EnsurePersonalWorkspaceReducer),
   __reducerSchema("create_workspace", CreateWorkspaceReducer),
   __reducerSchema("rename_workspace", RenameWorkspaceReducer),

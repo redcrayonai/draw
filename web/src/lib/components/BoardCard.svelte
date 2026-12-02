@@ -6,9 +6,13 @@
   import type { Workspace, BoardPermission } from '$lib/workspaces';
   import BoardWorkspaceAccess from './BoardWorkspaceAccess.svelte';
   import { WEB_PARTS } from '$lib/plugin-mounts';
+  import TagEditor from './TagEditor.svelte';
+  import MoveToFolderDialog from './MoveToFolderDialog.svelte';
+  import { folderPath, sharedThrough, shareLine, everyoneThrough, folderGrants, folderTeamGrants, type MyFolder } from '$lib/folders';
+  import { workspaceMembers, workspaceTeams } from '$lib/workspaces';
   import Badge from './Badge.svelte';
   import Button from './Button.svelte';
-  let { board, permission, workspaces = [], slug = '', teams = [], onclose, onshare, onlink, onrename, ondelete, version, disabled = false, agents = [], granted = [], onagent }: {
+  let { board, permission, workspaces = [], slug = '', teams = [], onclose, onshare, onlink, onrename, ondelete, version, disabled = false, agents = [], granted = [], onagent, tags = [], suggestions = [], ontags, folders = [], folderId = 0n, change, onmove, root = true }: {
     board: MyBoard;
     permission?: BoardPermission;
     workspaces?: Workspace[];
@@ -31,10 +35,31 @@
     granted?: string[];
     /** owner cards only; rejects with the reducer's sentence */
     onagent?: (agent: string, grant: boolean) => Promise<void>;
+    tags?: string[];
+    /** tags this person already sees elsewhere */
+    suggestions?: string[];
+    /** rejects with the reducer's sentence */
+    ontags?: (tags: string[]) => Promise<void>;
+    /** the folders of the board's workspace */
+    folders?: MyFolder[];
+    /** where the board is filed; 0n = the workspace root */
+    folderId?: bigint;
+    change?: (to: bigint) => { gains: string[]; loses: string[]; stronger: string[]; weaker: string[] };
+    /** rejects with the reducer's sentence; no Folder row without it */
+    onmove?: (to: bigint) => Promise<void>;
+    /** false for a workspace guest, who cannot file at the root */
+    root?: boolean;
   } = $props();
+  // a branch follows its base board, so it is never moved on its own
+  const branch = $derived(version?.assertionMode === 'intent' && !!version.baseBoardId);
+  let moving = $state(false);
   const manager = $derived(permission?.canManage ?? board.access === 'owner');
   const native = $derived(permission?.workspaceId !== undefined && permission.workspaceId !== 0n);
   const workspace = $derived(workspaces.find(workspace => workspace.id === permission?.workspaceId));
+  // who else reaches this board through its folders; nothing when the chain grants nothing
+  const inherited = $derived(native && folderId ? sharedThrough(folders, folderId, $folderGrants, $folderTeamGrants, $workspaceTeams.filter(t => t.workspaceId === permission?.workspaceId), workspace?.name ?? 'the workspace', $workspaceMembers.filter(m => m.workspaceId === permission?.workspaceId)) : null);
+  const sharedLine = $derived(inherited ? shareLine(inherited, 'board') : '');
+  const everyone = $derived(native && folderId ? everyoneThrough(folderPath(folders, folderId)) : undefined);
   const kind = $derived(cardState(board));
   const href = $derived(slug ? authenticatedHref(canvasHref(slug)) : undefined);
   const intent = $derived(version?.assertionMode === 'intent');
@@ -139,6 +164,28 @@
     {#if version && !intent}<dt>Version</dt><dd>{version.ref} · {version.sha.slice(0, 7)}</dd>{/if}
   </dl>
 
+  {#if native && onmove}
+    <!-- no visible folder may mean one this person cannot see: only a manager, who sees the chain, reads the root -->
+    {#if folderId || manager}
+      <div class="tags">
+        <span class="label">Folder</span>
+        <span class="path">{folderId ? folderPath(folders, folderId).map(f => f.name).join(' / ') : 'Workspace root'}</span>
+      </div>
+    {/if}
+    {#if manager && !branch}
+      {#if moving}
+        <MoveToFolderDialog subject={{ kind: 'board', id: board.boardId, name: board.name }} {folders} current={folderId} change={change ?? (() => ({ gains: [], loses: [], stronger: [], weaker: [] }))} {onmove} {root} history={version?.assertionMode === 'fact' && version.historyId !== 0n} onclose={() => (moving = false)} />
+      {:else}
+        <div><Button {disabled} onclick={() => (moving = true)}>move to folder</Button></div>
+      {/if}
+    {/if}
+  {/if}
+
+  {#if native && ontags && (tags.length > 0 || permission?.canEdit)}
+    <div class="tags"><span class="label">Tags</span><TagEditor {tags} {suggestions} disabled={disabled || !permission?.canEdit} onchange={ontags} /></div>
+  {/if}
+  {#if sharedLine}<p class="inherited">{sharedLine}</p>{/if}
+
   {#if manager && !version && (onrename || ondelete)}
     <div class="manage">
       {#if action}
@@ -235,7 +282,7 @@
     {/each}
   {/if}
   {#if manager && workspaces.length}
-    <BoardWorkspaceAccess boardId={board.boardId} {permission} {workspaces} {disabled} />
+    <BoardWorkspaceAccess boardId={board.boardId} {permission} {workspaces} {disabled} shared={sharedLine} {everyone} />
   {/if}
 </div>
 
@@ -253,6 +300,10 @@
     font: 400 13px/1.4 var(--rc-sans); }
   .facts dt { color: var(--rc-muted); }
   .facts dd { margin: 0; color: var(--rc-ink); overflow-wrap: anywhere; }
+  .tags { display: flex; gap: 12px; align-items: baseline; font: 400 13px/1.4 var(--rc-sans); }
+  .path { color: var(--rc-ink); overflow-wrap: anywhere; }
+  .tags .label { flex: none; width: 76px; color: var(--rc-muted); }
+  .inherited { margin: 0; font: 400 13px/1.5 var(--rc-sans); color: var(--rc-ink); overflow-wrap: anywhere; }
   .prose { font: 400 12px/1.5 var(--rc-sans); color: var(--rc-muted); margin: 12px 0 0; }
   .prose.faint { color: var(--rc-faint); }
   .manage, .share { padding-top: 12px; border-top: 1px solid var(--rc-divider); }

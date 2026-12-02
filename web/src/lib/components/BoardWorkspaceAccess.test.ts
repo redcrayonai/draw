@@ -36,3 +36,24 @@ it('lets a guest manager revoke existing team access without discovering other t
   await fireEvent.change(role, { target: { value: '' } });
   expect(h.setWorkspaceBoardTeam).toHaveBeenCalledWith({ boardId: 2n, teamId: 9n, role: '' });
 });
+
+const acme = { id: 4n, name: 'Acme', personal: false, role: 'owner', createdAt: new Timestamp(1n) };
+const managed = { boardId: 2n, workspaceId: 4n, role: 'manager', defaultRole: 'none', canManage: true, canEdit: true };
+it('reads as private when no folder shares the board', async () => {
+  render(BoardWorkspaceAccess, { props: { boardId: 2n, permission: managed, workspaces: [acme] } });
+  await fireEvent.click(screen.getByText('Access · Acme'));
+  expect(screen.getByRole('option', { name: 'Private · invited people and teams' })).toBeInTheDocument();
+  expect(screen.getByText(/strongest role granted below or through its folder/)).toBeInTheDocument();
+});
+
+it('shows what its folder shares, and never reads as private when the folder gives everyone a role', async () => {
+  const payments = { id: 1n, workspaceId: 4n, parentId: 0n, name: 'Payments', defaultRole: 'viewer', role: 'manager' };
+  render(BoardWorkspaceAccess, { props: { boardId: 2n, permission: managed, workspaces: [acme], shared: 'Also shared through folder Payments: everyone in Acme can view', everyone: { role: 'viewer', folder: payments } } });
+  await fireEvent.click(screen.getByText('Access · Acme'));
+  const panel = screen.getByText('Access · Acme').closest('details')!;
+  expect(panel.querySelector('summary + p')).toHaveTextContent('Also shared through folder Payments: everyone in Acme can view');
+  expect(screen.getByText('can view through Payments')).toBeInTheDocument();
+  expect(screen.queryByText(/Private/)).toBeNull();
+  const select = screen.getByRole('combobox', { name: 'Workspace members' });
+  expect([...select.querySelectorAll('option')].map(o => o.textContent)).toEqual(['No extra access here', 'Everyone can edit']);
+});

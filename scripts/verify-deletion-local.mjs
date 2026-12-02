@@ -264,6 +264,8 @@ before(async () => {
   // exercised with authenticated people in verify-workspaces-local.mjs.
   await sql(OWNER, `INSERT INTO workspace_board_grant (id, board_id, member, role) VALUES (0, ${B}, 0x${viewer.identity}, 'viewer')`);
   await sql(OWNER, `INSERT INTO workspace_team_grant (id, board_id, team_id, role) VALUES (0, ${B}, 0, 'viewer')`);
+  await sql(OWNER, `INSERT INTO board_folder (board_id, folder_id) VALUES (${B}, 0)`);
+  await sql(OWNER, `INSERT INTO board_tag (id, board_id, tag) VALUES (0, ${B}, 'pci')`);
 });
 
 after(() => { tab?.disconnect(); peer?.disconnect(); });

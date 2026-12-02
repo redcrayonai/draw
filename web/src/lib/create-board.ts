@@ -1,7 +1,7 @@
 import { callReducer } from './reducer';
 
 /** The request record identifies this creation even when board-list updates arrive later. */
-export async function createBoard(name: string, orgId: string, workspaceId?: bigint): Promise<bigint> {
+export async function createBoard(name: string, orgId: string, workspaceId?: bigint, folderId?: bigint): Promise<bigint> {
   const requestKey = crypto.randomUUID();
   let finished = false;
   let removeListener = () => {};
@@ -20,7 +20,9 @@ export async function createBoard(name: string, orgId: string, workspaceId?: big
       subscription = c.subscriptionBuilder()
         .onApplied(() => {
           if (finished) return;
-          void (workspaceId === undefined
+          void (folderId !== undefined
+            ? c.reducers.createFolderBoard({ folderId, name, requestKey })
+            : workspaceId === undefined
             ? c.reducers.createRequestedBoard({ name, orgId, requestKey })
             : c.reducers.createWorkspaceBoard({ name, workspaceId, requestKey })).then(() => {
             committed = true;

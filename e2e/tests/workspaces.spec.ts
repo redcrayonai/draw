@@ -47,7 +47,8 @@ test('native workspaces manage teams, one-use invitations, board destinations, a
   await expect(stranger.getByText('Acme Architecture')).toHaveCount(0);
 
   await owner.goto(`${dashboard}/dashboard?workspace=${workspace.id}`);
-  await owner.getByRole('button', { name: 'new board', exact: true }).first().click();
+  await owner.getByRole('button', { name: 'new', exact: true }).click();
+  await owner.getByRole('button', { name: 'board', exact: true }).click();
   await expect(owner.getByRole('combobox', { name: 'Owner', exact: true })).toHaveValue(`workspace:${workspace.id}`);
   await owner.getByLabel('Name', { exact: true }).fill('System overview');
   await owner.getByRole('button', { name: 'create', exact: true }).click();
@@ -105,7 +106,8 @@ test('native workspaces manage teams, one-use invitations, board destinations, a
   await owner.goto(`${dashboard}/workspaces/members?workspace=${workspace.id}`);
   await owner.setViewportSize({ width: 375, height: 900 });
   // A closed menu is out of the tab order and the accessibility tree, not just off screen.
-  const allBoards = owner.getByRole('link', { name: /^All boards/, includeHidden: true });
+  // the first one; each open workspace has its own All boards row below
+  const allBoards = owner.getByRole('link', { name: /^All boards/, includeHidden: true }).first();
   await expect(allBoards).toBeHidden();
   await owner.getByRole('button', { name: 'Open navigation' }).click();
   await expect(allBoards).toBeVisible();
@@ -134,7 +136,7 @@ test('the real generic OIDC adapter signs in with PKCE and preserves a workspace
   await page.getByRole('button', { name: 'create workspace', exact: true }).click();
   await expect(page.getByText('Workspace created.', { exact: false })).toBeVisible();
   await expect.poll(async () => (await stack.sql("SELECT * FROM workspace WHERE name = 'OIDC Architecture'" )).length).toBe(1);
-  await page.getByRole('link', { name: /^All boards/ }).click();
+  await page.getByRole('link', { name: /^All boards/ }).first().click();
   await page.getByRole('button', { name: 'new board', exact: true }).first().click();
   const personal = await page.getByRole('combobox', { name: 'Owner', exact: true }).inputValue();
   expect(personal).toMatch(/^workspace:\d+$/);

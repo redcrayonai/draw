@@ -21,7 +21,7 @@ Expand a workspace, then **Settings**, to find its controls:
 - **Service accounts & keys** is available to workspace owners and admins.
 - **General** shows the workspace name, type and your role. Owners and admins can rename it here.
 
-Choose the workspace's **Boards** entry to see its board gallery.
+Choose the workspace's **All boards** entry to see its board gallery.
 See [Find and manage your boards](/dashboard/) for board details and account settings.
 
 ## Invite a collaborator
@@ -48,15 +48,26 @@ Use the workspace's **Teams** tab to create teams and manage their membership.
 | Role | What it permits |
 |---|---|
 | Workspace owner or admin | Manage members, teams and workspace-owned boards, subject to owner restrictions |
-| Workspace member | Receive workspace-wide, team and direct board grants |
-| Workspace guest | Receive explicit board grants |
+| Workspace member | Receive workspace-wide, team, folder and direct board grants |
+| Workspace guest | Receive explicit board and folder grants |
 | Board viewer | Read the board |
 | Board editor | Read and edit the board |
 | Board manager | Edit, rename, delete and manage board sharing |
+| Folder viewer | Read every board in the folder and in the folders inside it |
+| Folder editor | Also edit those boards, add boards and folders, rename and tag the folder |
+| Folder manager | Also manage those boards, and share, move and delete the folder |
 
-The strongest applicable board role wins. Workspace owners and admins can move
-boards between workspaces. A move also includes dependent branches or architecture
-history. It resets incompatible grants, so inspect access after the move.
+The strongest applicable board role wins.
+
+A folder's sharing reaches every board and folder inside it. It cannot be
+narrowed further down: a board or folder inside can add access, never remove it.
+A guest gets only what is granted to them directly on a board or a folder.
+Changing a member to a guest removes their folder grants. A branch lives with
+its board, so it follows that board's folder.
+
+Workspace owners and admins can move boards between workspaces. A move also
+includes dependent branches or architecture history. It resets incompatible
+grants, so inspect access after the move.
 
 ![The sidebar opens Members & access, with Members, Teams and Invitations tabs above a sample member table](../../../assets/workspaces.png)
 

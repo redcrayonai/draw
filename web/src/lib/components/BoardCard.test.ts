@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
 import * as account from '$lib/session';
-import { Timestamp } from 'spacetimedb';
+import { Identity, Timestamp } from 'spacetimedb';
+import { folderGrants, folderTeamGrants, resetFolders } from '$lib/folders';
+import { workspaceTeams, resetWorkspaces } from '$lib/workspaces';
 
 vi.mock('$lib/config', () => ({
   config: { spacetimeUri: 'ws://127.0.0.1:3100', spacetimeDb: 'redcrayon-test', canvasUrl: 'http://localhost:5173' },
@@ -284,4 +286,90 @@ it('offers explicit workspace moves for imported architecture snapshots', () => 
     workspaces: [{ id: 4n, name: 'Acme', personal: false, role: 'owner', createdAt: at(1) }],
   } });
   expect(screen.getByText('Move to a workspace')).toBeInTheDocument();
+});
+
+describe('BoardCard tags row', () => {
+  const perm = (canEdit: boolean) => ({ boardId: 1n, workspaceId: 4n, role: canEdit ? 'editor' : 'viewer', defaultRole: 'none', canEdit, canManage: false });
+  it('lets an editor add and remove tags through the callback', async () => {
+    const ontags = vi.fn(async () => {});
+    render(BoardCard, { props: { board: myBoard({ access: 'team' }), permission: perm(true), tags: ['q4', 'pci'], suggestions: ['infra'], ontags } });
+    expect(screen.getByText('Tags')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove tag pci' }));
+    expect(ontags).toHaveBeenLastCalledWith(['q4']);
+    await fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    await fireEvent.input(screen.getByLabelText('Tag name'), { target: { value: 'infra' } });
+    await fireEvent.submit(screen.getByRole('form', { name: 'Add tag' }));
+    expect(ontags).toHaveBeenLastCalledWith(['q4', 'pci', 'infra']);
+  });
+  it('shows plain pills only without edit permission', () => {
+    render(BoardCard, { props: { board: myBoard({ access: 'team' }), permission: perm(false), tags: ['q4'], ontags: vi.fn() } });
+    expect(screen.getByText('q4')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add tag' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove tag q4' })).toBeNull();
+  });
+  it('offers no tags on a board outside every workspace: the module tags workspace boards only', () => {
+    render(BoardCard, { props: { board: myBoard(), permission: { ...perm(true), workspaceId: 0n }, tags: [], ontags: vi.fn() } });
+    expect(screen.queryByRole('button', { name: 'Add tag' })).toBeNull();
+  });
+  it('shows the refusal when saving fails', async () => {
+    const ontags = vi.fn().mockRejectedValue(new Error('tag rule: tags are at most 40 characters.'));
+    render(BoardCard, { props: { board: myBoard({ access: 'team' }), permission: perm(true), tags: [], ontags } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Add tag' }));
+    await fireEvent.input(screen.getByLabelText('Tag name'), { target: { value: 'x' } });
+    await fireEvent.submit(screen.getByRole('form', { name: 'Add tag' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('tag rule: tags are at most 40 characters.');
+  });
+});
+
+describe('BoardCard folder row', () => {
+  const perm = (canManage: boolean) => ({ boardId: 1n, workspaceId: 4n, role: canManage ? 'manager' : 'editor', defaultRole: 'none', canEdit: true, canManage });
+  const folders = [{ id: 1n, workspaceId: 4n, parentId: 0n, name: 'Payments', defaultRole: 'none', role: 'manager' }, { id: 2n, workspaceId: 4n, parentId: 1n, name: 'Checkout', defaultRole: 'none', role: 'manager' }];
+  const base = { board: myBoard({ access: 'team' }), folders, folderId: 2n, change: () => ({ gains: [], loses: [], stronger: [], weaker: [] }), onmove: vi.fn() };
+  it('names the workspace root only to a board manager: another viewer may not see the board\'s folder', () => {
+    const { unmount } = render(BoardCard, { props: { ...base, folderId: 0n, permission: perm(true) } });
+    expect(screen.getByText('Workspace root')).toBeInTheDocument();
+    unmount();
+    render(BoardCard, { props: { ...base, folderId: 0n, permission: perm(false) } });
+    expect(screen.queryByText('Workspace root')).toBeNull();
+    expect(screen.queryByText('Folder')).toBeNull();
+  });
+  it('tells the move dialog a snapshot moves with its history', async () => {
+    render(BoardCard, { props: { ...base, permission: perm(true), version: { boardId: 1n, historyId: 7n, index: 0, assertionMode: 'fact', baseBoardId: 0n, ref: 'main', sha: 'a'.repeat(40), status: 'published' } } });
+    await fireEvent.click(screen.getByRole('button', { name: 'move to folder' }));
+    expect(screen.getByText(/the whole history and its branches move with it/)).toBeInTheDocument();
+  });
+  it('passes what the folder shares into the Access panel', async () => {
+    const shared = [{ ...folders[0], defaultRole: 'editor' }, folders[1]];
+    render(BoardCard, { props: { ...base, folders: shared, permission: perm(true), workspaces: [{ id: 4n, name: 'Acme', personal: false, role: 'owner', createdAt: at(1) }] } });
+    await fireEvent.click(screen.getByText('Access · Acme'));
+    expect(screen.getAllByText('Also shared through folder Payments: everyone in Acme can edit')).toHaveLength(2);
+    expect(screen.getByText('can edit through Payments')).toBeInTheDocument();
+    expect(screen.queryByText(/Private/)).toBeNull();
+  });
+  it('shows the path and lets a manager open the move dialog', async () => {
+    render(BoardCard, { props: { ...base, permission: perm(true) } });
+    expect(screen.getByText('Payments / Checkout')).toBeInTheDocument();
+    await fireEvent.click(screen.getByRole('button', { name: 'move to folder' }));
+    expect(screen.getByRole('form', { name: /Move .* to a folder/ })).toBeInTheDocument();
+  });
+  it('offers no move to a non-manager, or for a branch', () => {
+    const { unmount } = render(BoardCard, { props: { ...base, permission: perm(false) } });
+    expect(screen.getByText('Payments / Checkout')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'move to folder' })).toBeNull();
+    unmount();
+    render(BoardCard, { props: { ...base, permission: perm(true), version: { boardId: 1n, historyId: 0n, index: 0, assertionMode: 'intent', baseBoardId: 9n, ref: '', sha: '', status: 'draft' } } });
+    expect(screen.queryByRole('button', { name: 'move to folder' })).toBeNull();
+  });
+  it('says who else reaches the board through its folders, and nothing when they grant nothing', () => {
+    const { unmount } = render(BoardCard, { props: { ...base, permission: perm(true) } });
+    expect(screen.queryByText(/shared through folder/)).toBeNull();
+    unmount();
+    workspaceTeams.set([{ id: 5n, workspaceId: 4n, name: 'Platform' }]);
+    folderTeamGrants.set([{ id: 1n, folderId: 1n, teamId: 5n, role: 'editor' }]);
+    folderGrants.set([{ id: 1n, folderId: 1n, member: new Identity('bb'.repeat(32)), role: 'viewer' }, { id: 2n, folderId: 1n, member: new Identity('cc'.repeat(32)), role: 'viewer' }]);
+    render(BoardCard, { props: { ...base, permission: perm(false) } });
+    expect(screen.getByText('Also shared through folder Payments: Platform team can edit · 2 people can view')).toBeInTheDocument();
+    resetFolders();
+    resetWorkspaces();
+  });
 });

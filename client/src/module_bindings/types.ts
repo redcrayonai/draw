@@ -186,6 +186,12 @@ export const BoardEmbedVisit = __t.object("BoardEmbedVisit", {
 });
 export type BoardEmbedVisit = __Infer<typeof BoardEmbedVisit>;
 
+export const BoardFolder = __t.object("BoardFolder", {
+  boardId: __t.u64(),
+  folderId: __t.u64(),
+});
+export type BoardFolder = __Infer<typeof BoardFolder>;
+
 export const BoardGrant = __t.object("BoardGrant", {
   id: __t.u64(),
   boardId: __t.u64(),
@@ -257,6 +263,13 @@ export const BoardStats = __t.object("BoardStats", {
   evStale: __t.u32(),
 });
 export type BoardStats = __Infer<typeof BoardStats>;
+
+export const BoardTag = __t.object("BoardTag", {
+  id: __t.u64(),
+  boardId: __t.u64(),
+  tag: __t.string(),
+});
+export type BoardTag = __Infer<typeof BoardTag>;
 
 export const BoardVersion = __t.object("BoardVersion", {
   id: __t.u64(),
@@ -466,6 +479,40 @@ export const EmbeddedChartData = __t.object("EmbeddedChartData", {
 });
 export type EmbeddedChartData = __Infer<typeof EmbeddedChartData>;
 
+export const Folder = __t.object("Folder", {
+  id: __t.u64(),
+  workspaceId: __t.u64(),
+  parentId: __t.u64(),
+  name: __t.string(),
+  defaultRole: __t.string(),
+  createdBy: __t.identity(),
+  createdAt: __t.timestamp(),
+});
+export type Folder = __Infer<typeof Folder>;
+
+export const FolderGrant = __t.object("FolderGrant", {
+  id: __t.u64(),
+  folderId: __t.u64(),
+  member: __t.identity(),
+  role: __t.string(),
+});
+export type FolderGrant = __Infer<typeof FolderGrant>;
+
+export const FolderTag = __t.object("FolderTag", {
+  id: __t.u64(),
+  folderId: __t.u64(),
+  tag: __t.string(),
+});
+export type FolderTag = __Infer<typeof FolderTag>;
+
+export const FolderTeamGrant = __t.object("FolderTeamGrant", {
+  id: __t.u64(),
+  folderId: __t.u64(),
+  teamId: __t.u64(),
+  role: __t.string(),
+});
+export type FolderTeamGrant = __Infer<typeof FolderTeamGrant>;
+
 export const GuestBoard = __t.object("GuestBoard", {
   identity: __t.identity(),
   boardId: __t.u64(),
@@ -500,6 +547,12 @@ export const HideSetMember = __t.object("HideSetMember", {
   targetId: __t.u64(),
 });
 export type HideSetMember = __Infer<typeof HideSetMember>;
+
+export const HistoryFolder = __t.object("HistoryFolder", {
+  historyId: __t.u64(),
+  folderId: __t.u64(),
+});
+export type HistoryFolder = __Infer<typeof HistoryFolder>;
 
 export const HistoryWorkspace = __t.object("HistoryWorkspace", {
   historyId: __t.u64(),
@@ -667,11 +720,23 @@ export type MyBoardCreations = __Infer<typeof MyBoardCreations>;
 export const MyBoardEmbeds = __t.object("MyBoardEmbeds", {});
 export type MyBoardEmbeds = __Infer<typeof MyBoardEmbeds>;
 
+export const MyBoardFolder = __t.object("MyBoardFolder", {
+  boardId: __t.u64(),
+  folderId: __t.u64(),
+});
+export type MyBoardFolder = __Infer<typeof MyBoardFolder>;
+
+export const MyBoardFolders = __t.object("MyBoardFolders", {});
+export type MyBoardFolders = __Infer<typeof MyBoardFolders>;
+
 export const MyBoardPermissions = __t.object("MyBoardPermissions", {});
 export type MyBoardPermissions = __Infer<typeof MyBoardPermissions>;
 
 export const MyBoardSlugs = __t.object("MyBoardSlugs", {});
 export type MyBoardSlugs = __Infer<typeof MyBoardSlugs>;
+
+export const MyBoardTags = __t.object("MyBoardTags", {});
+export type MyBoardTags = __Infer<typeof MyBoardTags>;
 
 export const MyBoardVersion = __t.object("MyBoardVersion", {
   id: __t.u64(),
@@ -705,6 +770,28 @@ export const MyCodeConsentRow = __t.object("MyCodeConsentRow", {
   boardsWithCode: __t.u32(),
 });
 export type MyCodeConsentRow = __Infer<typeof MyCodeConsentRow>;
+
+export const MyFolder = __t.object("MyFolder", {
+  id: __t.u64(),
+  workspaceId: __t.u64(),
+  parentId: __t.u64(),
+  name: __t.string(),
+  defaultRole: __t.string(),
+  role: __t.string(),
+});
+export type MyFolder = __Infer<typeof MyFolder>;
+
+export const MyFolderGrants = __t.object("MyFolderGrants", {});
+export type MyFolderGrants = __Infer<typeof MyFolderGrants>;
+
+export const MyFolderTags = __t.object("MyFolderTags", {});
+export type MyFolderTags = __Infer<typeof MyFolderTags>;
+
+export const MyFolderTeamGrants = __t.object("MyFolderTeamGrants", {});
+export type MyFolderTeamGrants = __Infer<typeof MyFolderTeamGrants>;
+
+export const MyFolders = __t.object("MyFolders", {});
+export type MyFolders = __Infer<typeof MyFolders>;
 
 export const MyGuestBoard = __t.object("MyGuestBoard", {});
 export type MyGuestBoard = __Infer<typeof MyGuestBoard>;

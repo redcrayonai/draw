@@ -126,6 +126,9 @@ suite() {
   # Workspace auth uses the same saved issuer key and port; run after both issuer servers exit.
   STDB_URL="$URL" STDB_DB="$DB" STDB_OWNER_TOKEN="$(cat "$ROOT/owner-token")" \
     node --test "$REPO/scripts/verify-workspaces-local.mjs"
+  # Folder access serves the same issuer key and port, so it runs alone too.
+  STDB_URL="$URL" STDB_DB="$DB" STDB_OWNER_TOKEN="$(cat "$ROOT/owner-token")" \
+    node --test "$REPO/scripts/verify-folders-local.mjs"
   STDB_URL="$URL" STDB_DB="$DB" STDB_OWNER_TOKEN="$(cat "$ROOT/owner-token")" \
     node --test "$REPO/scripts/verify-workspace-service-accounts-local.mjs"
   # Versions serves the same issuer key and port, so it runs alone too.

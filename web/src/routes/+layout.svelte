@@ -59,6 +59,7 @@
       ontoggle={() => toggleTheme()}
       path={page.url.pathname}
       {workspace}
+      folder={page.url.searchParams.get('folder') ?? ''}
       account={$session.status === 'signed-in' ? $session.displayName : undefined}
       loading={$session.status === 'loading'}
       signedIn={$session.status === 'signed-in'}

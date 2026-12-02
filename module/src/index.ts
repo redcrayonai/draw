@@ -60,6 +60,7 @@ import { LIMITS } from './limits';
 import { ARCHITECTURE_ICON_RULE, ICON_KIND_RULE, ICON_NODE_KINDS, isIconId } from './node-icons';
 import { isAccountSender, isBrowserSession, isLinkMode, isShareToken } from './link-share';
 import { workspaceTables, workspaceFeatures, humanBoardRole, humanBoardIds, nativeBoardRole, membership, assignBoardWorkspace } from './workspaces';
+import { folderTables, folderFeatures, dropBoardPlacement, dropHistoryPlacement, folderOfBoard } from './folders';
 import { workspaceServiceAccountTables, workspaceApiKeyExpiry, workspaceServiceAccountFeatures, isWorkspaceMachine, workspaceMachineBoardRole, workspaceMachineBoardIds, registerWorkspaceMachine } from './workspace-service-accounts';
 import { roleRank, strongestRole } from './workspace-policy';
 import { parseTraceSpans } from './trace';
@@ -147,6 +148,7 @@ const libraryItem = table(
 
 const tables = {
   ...workspaceTables,
+  ...folderTables,
   ...workspaceServiceAccountTables,
   workspaceApiKeyExpiry,
   workspacePlugin,
@@ -2122,6 +2124,7 @@ function removeBoard(ctx: any, boardId: bigint): void {
   }
   for (const invite of [...ctx.db.workspaceInvite.boardId.filter(boardId)]) ctx.db.workspaceInvite.token.delete(invite.token);
   ctx.db.boardWorkspace.boardId.delete(boardId);
+  dropBoardPlacement(ctx, boardId);
   for (const row of [...ctx.db.markWaiter.boardId.filter(boardId)]) ctx.db.markWaiter.owner.delete(row.owner);
   const session = ctx.db.session.boardId.find(boardId);
   if (session) ctx.db.session.id.delete(session.id);
@@ -3578,6 +3581,9 @@ export const openIncident = reducer(
     }
     const link = ctx.db.agentLink.agent.find(ctx.sender);
     inheritWorkspaceBoard(ctx, sourceBoardId, board.id, link?.owner ?? ctx.sender);
+    // Filed where its source is, so whoever reads the source through a folder reads the incident too.
+    const folderId = folderOfBoard(ctx, sourceBoardId);
+    if (folderId !== 0n) ctx.db.boardFolder.insert({ boardId: board.id, folderId });
     // A workspace drops agent grants (assignBoardWorkspace): a linked agent keeps editing the board it opened, as with branches.
     if (link && !findAgentGrant(ctx, board.id, ctx.sender)) ctx.db.agentGrant.insert({ id: 0n, boardId: board.id, agent: ctx.sender, grantedBy: link.owner });
     ctx.db.boardLifetime.insert({ boardId: board.id, isEphemeral: true, createdAt: ctx.timestamp });
@@ -5457,6 +5463,7 @@ export const deleteArchitectureHistory = reducer(
       throw new SenderError('architecture rule: only the owner of a history can delete it');
     }
     for (const v of [...ctx.db.architectureVersion.historyId.filter(historyId)]) removeBoard(ctx, v.boardId);
+    dropHistoryPlacement(ctx, historyId);
     ctx.db.historyWorkspace.historyId.delete(historyId);
     ctx.db.architectureHistory.id.delete(historyId);
   }
@@ -6239,24 +6246,34 @@ export const workspaceServiceAccounts = spacetimedb.exportGroup(workspaceService
   assertService,
 }));
 
+// Callers check that the sender may create boards in `workspace`.
+function createWorkspaceBoard(ctx: any, args: any, workspace: any): void {
+  assertBoardName(args.name); assertRequestKey(args.requestKey);
+  const receipt = ctx.db.boardCreation.requestKey.find(args.requestKey);
+  if (receipt) {
+    if (!receipt.owner.isEqual(ctx.sender) || ctx.db.boardWorkspace.boardId.find(receipt.boardId)?.workspaceId !== workspace.id || ctx.db.board.id.find(receipt.boardId)?.name !== args.name) throw new SenderError('workspace rule: request key belongs to another board');
+    return;
+  }
+  const board = insertBoard(ctx, args.name);
+  initCallerBoard(ctx, board.id, args.name, 'workspace');
+  assignBoardWorkspace(ctx, board.id, workspace.id, ctx.sender);
+  ctx.db.boardCreation.insert({ requestKey: args.requestKey, owner: ctx.sender, boardId: board.id });
+}
+
+export const nativeFolders = spacetimedb.exportGroup(folderFeatures(spacetimedb, {
+  reducer,
+  isHuman: workspaceHuman,
+  readableBoardIds,
+  createBoard: createWorkspaceBoard,
+}));
+
 export const nativeWorkspaces = spacetimedb.exportGroup(workspaceFeatures(spacetimedb, {
   reducer,
   isHuman: workspaceHuman,
   assertService,
   readableBoardIds,
   effectiveRole: effectiveBoardRole,
-  createBoard(ctx: any, args: any, workspace: any) {
-    assertBoardName(args.name); assertRequestKey(args.requestKey);
-    const receipt = ctx.db.boardCreation.requestKey.find(args.requestKey);
-    if (receipt) {
-      if (!receipt.owner.isEqual(ctx.sender) || ctx.db.boardWorkspace.boardId.find(receipt.boardId)?.workspaceId !== workspace.id || ctx.db.board.id.find(receipt.boardId)?.name !== args.name) throw new SenderError('workspace rule: request key belongs to another board');
-      return;
-    }
-    const board = insertBoard(ctx, args.name);
-    initCallerBoard(ctx, board.id, args.name, 'workspace');
-    assignBoardWorkspace(ctx, board.id, workspace.id, ctx.sender);
-    ctx.db.boardCreation.insert({ requestKey: args.requestKey, owner: ctx.sender, boardId: board.id });
-  },
+  createBoard: createWorkspaceBoard,
   moveBoard(ctx: any, boardId: bigint, workspace: any) {
     assertOwner(ctx, boardId, 'move');
     let root = boardId;
@@ -6282,6 +6299,8 @@ export const nativeWorkspaces = spacetimedb.exportGroup(workspaceFeatures(spacet
     for (const id of boards) enforceCodeConsent(ctx, id);
     if (historyId !== 0n) {
       const mapping = { historyId, workspaceId: workspace.id };
+      // Its boards dropped their placements in assignBoardWorkspace; the history's goes too.
+      if (ctx.db.historyWorkspace.historyId.find(historyId)?.workspaceId !== workspace.id) dropHistoryPlacement(ctx, historyId);
       if (ctx.db.historyWorkspace.historyId.find(historyId)) ctx.db.historyWorkspace.historyId.update(mapping);
       else ctx.db.historyWorkspace.insert(mapping);
     }
