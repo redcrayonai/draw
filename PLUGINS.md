@@ -704,9 +704,11 @@ title, one sentence on what it does, and the legend.
 
 ```json
 { "jobId": "…", "kind": "main | pull | update", "repository": "owner/name",
-  "pull": 12, "baseSha": "…", "headSha": "…", "cloneToken": "…", "board": "<board link>",
+  "pull": 12, "title": "…", "baseSha": "…", "headSha": "…", "cloneToken": "…", "board": "<board link>",
   "boardKey": "…", "callbackUrl": "…" }
 ```
+
+`title` is the pull request's title, sent with `pull` jobs only, for the note on its board.
 
 The callback is `{ jobId, status: "ready" | "failed", error }` with the same
 secret, as the import runner's is. `cloneToken` is an installation token

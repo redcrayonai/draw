@@ -32,7 +32,14 @@ async function call(request: typeof fetch, method: string, template: string, pat
   return { status: response.status, data: await response.json().catch(() => ({})) };
 }
 
-export async function verifySignature(secret: string, body: Uint8Array, header: string | null): Promise<boolean> {
+// Checked before a name goes into an API path; a first character that is a letter or digit also rules out '.' and '..'.
+const REPO = /^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+const repoPath = (fullName: string) => {
+  if (!REPO.test(fullName)) throw new GithubError(400, 'The repository name must be owner/name.');
+  return fullName;
+};
+
+export async function verifySignature(secret: string, body: Uint8Array<ArrayBuffer>, header: string | null): Promise<boolean> {
   const match = /^sha256=([0-9a-f]{64})$/.exec(header ?? '');
   if (!match) return false;
   const signature = Uint8Array.from(match[1].match(/../g)!, (h) => parseInt(h, 16));
@@ -93,18 +100,18 @@ export async function installationRepos(token: string, request: typeof fetch = f
 export async function upsertComment(token: string, fullName: string, pull: number, commentId: bigint, body: string, request: typeof fetch = fetch): Promise<bigint> {
   if (commentId !== 0n) {
     try {
-      const { data } = await call(request, 'PATCH', '/repos/{repo}/issues/comments/{id}', `/repos/${fullName}/issues/comments/${commentId}`, token, { body });
+      const { data } = await call(request, 'PATCH', '/repos/{repo}/issues/comments/{id}', `/repos/${repoPath(fullName)}/issues/comments/${commentId}`, token, { body });
       return BigInt(data.id);
     } catch (e) {
       if (!(e instanceof GithubError) || e.status !== 404) throw e; // the comment was deleted: post a new one
     }
   }
-  const { data } = await call(request, 'POST', '/repos/{repo}/issues/{pull}/comments', `/repos/${fullName}/issues/${pull}/comments`, token, { body });
+  const { data } = await call(request, 'POST', '/repos/{repo}/issues/{pull}/comments', `/repos/${repoPath(fullName)}/issues/${pull}/comments`, token, { body });
   return BigInt(data.id);
 }
 
 export async function headOf(token: string, fullName: string, ref: string, request: typeof fetch = fetch): Promise<string> {
-  const { data } = await call(request, 'GET', '/repos/{repo}/commits/{ref}', `/repos/${fullName}/commits/${encodeURIComponent(ref)}`, token);
+  const { data } = await call(request, 'GET', '/repos/{repo}/commits/{ref}', `/repos/${repoPath(fullName)}/commits/${encodeURIComponent(ref)}`, token);
   if (typeof data.sha !== 'string' || !/^[0-9a-f]{40}$/.test(data.sha)) throw new GithubError(502, 'GitHub GET /repos/{repo}/commits/{ref} returned no commit sha.');
   return data.sha;
 }

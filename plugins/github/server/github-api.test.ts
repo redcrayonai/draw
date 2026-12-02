@@ -147,3 +147,15 @@ describe('headOf', () => {
     await expect(headOf(TOKEN, 'o/r', 'main', request)).rejects.toBeInstanceOf(GithubError);
   });
 });
+
+describe('repository names', () => {
+  it('refuses a name that is not owner/name before any request', async () => {
+    const { calls, request } = fake(() => json({ id: 1, sha: 'a'.repeat(40) }));
+    for (const name of ['../x', 'o/..', 'o/r/issues', 'o', '-o/r', 'o/r?x=1', 'o /r', '']) {
+      await expect(headOf(TOKEN, name, 'main', request)).rejects.toMatchObject({ status: 400 });
+      await expect(upsertComment(TOKEN, name, 3, 0n, 'hi', request)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(calls).toEqual([]);
+    expect(await headOf(TOKEN, 'o-1/r.e_po', 'main', request)).toBe('a'.repeat(40));
+  });
+});

@@ -5,6 +5,11 @@ export { bearer, fail, notConfigured } from './http';
 export { callAs, procedureAs, sqlAs, DbError } from './board-db';
 export { log } from './log';
 export { boardHref } from '$shared/board-link';
+/** The canvas origin and home database for `boardHref`, resolved as the dashboard's own links are (lib/config.ts, canvasHref in lib/boards.ts). */
+export const canvasTarget = (): { app: string; home: string | undefined } => ({
+  app: import.meta.env.VITE_CANVAS_URL || 'http://localhost:5173',
+  home: import.meta.env.VITE_SPACETIME_DB,
+});
 
 export type PluginRequest = { request: Request; url: URL; path: string[] };
 export type ServerPart = {
