@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { capture, checkout } from './checkout';
+import { checkout } from './checkout';
 import type { Job } from './runner';
 
 const exec = promisify(execFile);
@@ -30,6 +30,7 @@ async function fixture() {
   const baseSha = await git('rev-parse', 'HEAD');
   await writeFile(join(work, 'keep.txt'), 'two\n');
   await writeFile(join(work, 'new.txt'), 'hi\n');
+  await symlink('/etc/hosts', join(work, 'hosts-link'));
   await rm(join(work, 'gone.txt'));
   await git('add', '-A');
   await git('commit', '-q', '-m', 'two');
@@ -54,9 +55,11 @@ test('checkout fetches the pinned commits, runs no hook, keeps no token and list
     const out = await checkout(job({ kind: 'pull', pull: 1, baseSha: f.baseSha, headSha: f.headSha }), AbortSignal.timeout(30000), { baseUrl: f.baseUrl });
     try {
       assert.equal(await readFile(join(out.dir, 'keep.txt'), 'utf8'), 'two\n');
-      assert.deepEqual(out.changed?.split('\n').sort(), ['A\tnew.txt', 'D\tgone.txt', 'M\tkeep.txt']);
+      assert.deepEqual(out.changed?.split('\n').sort(), ['A\thosts-link', 'A\tnew.txt', 'D\tgone.txt', 'M\tkeep.txt']);
       assert.match(out.patch ?? '', /^-one$/m);
       await assert.rejects(stat(f.marker), 'no hook ran');
+      assert.ok(!(await lstat(join(out.dir, 'hosts-link'))).isSymbolicLink(), 'a symlink checks out as a plain file');
+      assert.equal(await readFile(join(out.dir, 'hosts-link'), 'utf8'), '/etc/hosts');
       const remotes = (await exec('git', ['remote', '-v'], { cwd: out.dir, env })).stdout;
       assert.match(remotes, /owner\/repo\.git/);
       const common = (await exec('git', ['rev-parse', '--git-common-dir'], { cwd: out.dir, env })).stdout.trim();
@@ -69,19 +72,4 @@ test('checkout fetches the pinned commits, runs no hook, keeps no token and list
     await main.cleanup();
     await assert.rejects(checkout(job({ headSha: 'c'.repeat(40) }), AbortSignal.timeout(30000), { baseUrl: f.baseUrl }));
   } finally { await rm(f.root, { recursive: true, force: true }); }
-});
-
-test('capture runs the capture command in the checkout and returns the id it prints', async () => {
-  const scratch = await mkdtemp(join(tmpdir(), 'runner-capture-test-'));
-  const fake = join(scratch, 'fake-draw');
-  await writeFile(fake, `#!/bin/sh\n[ "$1 $2" = "capture start" ] && [ "$REDCRAYON_MCP_URL" = "https://mcp.example/mcp" ] && [ -z "$RUNNER_MODEL_KEY" ] && echo cap_${'A'.repeat(22)} && exit 0\necho "redcrayon: no" >&2; exit 1\n`);
-  await chmod(fake, 0o755);
-  const logged: string[] = [];
-  process.env.RUNNER_MODEL_KEY = 'model-key';
-  try {
-    assert.equal(await capture(scratch, 'https://mcp.example/mcp', { command: fake, signal: AbortSignal.timeout(10000), log: line => logged.push(line) }), `cap_${'A'.repeat(22)}`);
-    assert.equal(await capture(scratch, 'https://other.example/mcp', { command: fake, signal: AbortSignal.timeout(10000), log: line => logged.push(line) }), undefined);
-    assert.equal(logged.length, 1);
-    assert.match(logged[0], /^capture\.skipped .*redcrayon: no/);
-  } finally { delete process.env.RUNNER_MODEL_KEY; await rm(scratch, { recursive: true, force: true }); }
 });

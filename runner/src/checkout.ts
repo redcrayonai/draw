@@ -9,9 +9,12 @@ const exec = promisify(execFile);
 const PATCH_MAX = 400_000;
 
 /** git's environment: no system or global config, no prompts, a scratch HOME. Never process.env. */
-const gitEnvironment = (home: string): NodeJS.ProcessEnv => ({
+const gitEnvironment = (home: string, config: [string, string][]): NodeJS.ProcessEnv => ({
   PATH: process.env.PATH, HOME: home, TMPDIR: home, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_COUNT: String(config.length), ...Object.fromEntries(config.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])),
 });
+// A repository's symlinks check out as plain files, so no read through the worktree can leave it.
+const NO_SYMLINKS: [string, string] = ['core.symlinks', 'false'];
 
 /**
  * The job's commits in a detached worktree, as importPublicCommit in importer/src/import-runner.ts.
@@ -28,15 +31,15 @@ export async function checkout(job: Job, signal: AbortSignal, options: { baseUrl
     await mkdir(home);
     const base = options.baseUrl ?? 'https://github.com';
     const local = new URL(base).protocol === 'file:';
-    const git = (args: string[], extra: NodeJS.ProcessEnv = {}) => exec('git', [
+    const git = (args: string[], extra: [string, string][] = []) => exec('git', [
       '-c', 'credential.helper=', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', ...args,
-    ], { env: { ...gitEnvironment(home), ...extra }, signal, timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024 });
-    const auth: NodeJS.ProcessEnv = local
-      ? { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'protocol.file.allow', GIT_CONFIG_VALUE_0: 'always' }
-      : { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${job.cloneToken}`).toString('base64')}` };
+    ], { env: gitEnvironment(home, [NO_SYMLINKS, ...extra]), signal, timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024 });
+    const auth: [string, string][] = [local
+      ? ['protocol.file.allow', 'always']
+      : ['http.extraHeader', `Authorization: Basic ${Buffer.from(`x-access-token:${job.cloneToken}`).toString('base64')}`]];
     const shas = [job.headSha, ...(job.baseSha && job.baseSha !== job.headSha ? [job.baseSha] : [])];
     await git(['init', '--bare', '--template=', gitDirectory]);
-    // The remote has no credentials; draw's capture reads it to link the board to the code host.
+    // The remote URL never carries credentials.
     await git(['--git-dir', gitDirectory, 'remote', 'add', 'origin', `${base.replace(/\/+$/, '')}/${job.repository}.git`]);
     await git(['--git-dir', gitDirectory, 'fetch', '--depth=1', '--no-tags', 'origin', ...shas], auth);
     const { stdout: fetched } = await git(['--git-dir', gitDirectory, 'rev-parse', ...shas.map(sha => `${sha}^{commit}`)]);
@@ -50,27 +53,4 @@ export async function checkout(job: Job, signal: AbortSignal, options: { baseUrl
     await cleanup();
     throw error;
   }
-}
-
-/**
- * draw's own capture of the checkout (`capture start`, which reads git metadata and runs nothing from the repository),
- * uploaded to the agent server. Returns the `cap_…` id, or undefined after one `capture.skipped` line: the board is
- * drawn without a capture rather than not at all.
- */
-export async function capture(dir: string, mcpUrl: string, options: { command?: string; signal: AbortSignal; log: (line: string) => void }): Promise<string | undefined> {
-  const home = await mkdtemp(join(tmpdir(), 'draw-runner-home-'));
-  try {
-    const { stdout } = await exec(options.command ?? 'draw', ['capture', 'start'], {
-      cwd: dir, env: { ...gitEnvironment(home), REDCRAYON_MCP_URL: mcpUrl }, signal: options.signal, timeout: 60000, killSignal: 'SIGKILL',
-    });
-    const id = stdout.trim();
-    if (/^cap_[A-Za-z0-9]{22}$/.test(id)) return id;
-    options.log(`capture.skipped the capture command printed no capture id`);
-  } catch (error) {
-    const stderr = String((error as { stderr?: unknown }).stderr ?? '').trim().split('\n')[0];
-    options.log(`capture.skipped ${(stderr || (error instanceof Error ? error.message : String(error))).slice(0, 300)}`);
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-  return undefined;
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -92,7 +92,11 @@ test('a failed job calls back failed with the job secrets removed', async () => 
 
 test('the pull prompt names the colors and quotes the title, never a secret', () => {
   const text = prompt(job, { changed: 'M\tsrc/a.ts', patch: 'diff --git a/src/a.ts b/src/a.ts' });
-  for (const word of ['green', 'orange', 'red', 'Add the cache', 'src/a.ts', 'mark_checkpoint']) assert.ok(text.includes(word), word);
+  for (const word of ['green', 'orange', 'red', 'Add the cache', 'src/a.ts', 'agent:read']) assert.ok(text.includes(word), word);
+  for (const kind of ['main', 'pull', 'update'] as const) {
+    const each = prompt({ ...job, kind });
+    assert.ok(each.includes('agent:read') && !each.includes('source:') && !each.includes('mark_checkpoint'), kind);
+  }
   assert.ok(!text.includes(job.cloneToken) && !text.includes(job.boardKey));
   assert.ok(prompt({ ...job, title: 'x'.repeat(500) }).length < prompt(job).length + 220, 'the title is cut at 200 characters');
   assert.ok(!/anthropic|claude|postgres|spacetime|cloudflare/i.test(prompt({ ...job, kind: 'main' }) + text));
@@ -110,11 +114,18 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: process.argv.inc
   const proxy = { url: 'http://127.0.0.1:1/', token: 'proxy-token' };
   try {
     await draw({ dir: scratch, prompt: 'draw it', proxy, signal: AbortSignal.timeout(10000), command: fake, modelKey: 'model-key', maxUsd: 3, model: 'some-model' });
-    const seen = JSON.parse(await readFile(record, 'utf8')) as { env: Record<string, string>; argv: string[] };
+    const seen = JSON.parse(await readFile(record, 'utf8')) as { env: Record<string, string>; argv: string[]; cwd: string };
     assert.deepEqual(Object.keys(seen.env).filter(k => !['PWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'].includes(k)).sort(), ['ANTHROPIC_API_KEY', 'HOME', 'PATH']);
     assert.equal(seen.env.ANTHROPIC_API_KEY, 'model-key');
     assert.notEqual(seen.env.HOME, process.env.HOME);
     assert.deepEqual(seen.argv.slice(0, 2), ['-p', 'draw it']);
+    const dir = await realpath(scratch);
+    const allowed = seen.argv.slice(seen.argv.indexOf('--allowedTools') + 1, seen.argv.indexOf('--disallowedTools'));
+    assert.deepEqual(allowed, [`Read(/${dir}/**)`, 'mcp__draw']);
+    assert.ok(allowed[0].startsWith('Read(//'), 'an absolute rule');
+    assert.ok(!seen.argv.includes('Read') && !seen.argv.includes('Grep') && !seen.argv.includes('Glob'), 'no bare file tool is allowed');
+    for (const rule of ['Read(//proc/**)', 'Read(//etc/**)', 'Read(//home/**)', 'Read(//root/**)']) assert.ok(seen.argv.includes(rule), rule);
+    assert.equal(seen.cwd, dir);
     for (const flag of ['--strict-mcp-config', '--permission-mode', 'dontAsk', 'mcp__draw', '--max-budget-usd', '3', '--model', 'some-model']) assert.ok(seen.argv.includes(flag), flag);
     const config = JSON.parse(seen.argv[seen.argv.indexOf('--mcp-config') + 1]);
     assert.deepEqual(config.mcpServers.draw, { type: 'http', url: proxy.url, headers: { Authorization: 'Bearer proxy-token' } });

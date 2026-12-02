@@ -30,6 +30,7 @@ async function upstream() {
         { name: 'get_board', inputSchema: schema({}) },
         { name: 'create_branch', inputSchema: schema({ name: { type: 'string' } }) },
         { name: 'watch_marks', inputSchema: schema({}) },
+        { name: 'mark_checkpoint', inputSchema: schema({}) },
       ] }));
       return;
     }
@@ -42,12 +43,12 @@ async function upstream() {
 
 test('the proxy hides the board and the key from the agent and pins every call to the job board', async () => {
   const up = await upstream();
-  const proxy = await startProxy({ mcpUrl: up.url, boardKey: 'rk_boardkey', board: 'https://draw.example/#b=main', capture: `cap_${'A'.repeat(22)}` });
+  const proxy = await startProxy({ mcpUrl: up.url, boardKey: 'rk_boardkey', board: 'https://draw.example/#b=main' });
   const rpc = (body: unknown, token = proxy.token) => fetch(proxy.url, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify(body) });
   try {
     assert.match(proxy.url, /^http:\/\/127\.0\.0\.1:\d+\//);
     const start = up.seen.find(s => s.body.params?.name === 'start_session');
-    assert.deepEqual(start?.body.params?.arguments, { link: 'https://draw.example/#b=main', capture: `cap_${'A'.repeat(22)}` });
+    assert.deepEqual(start?.body.params?.arguments, { link: 'https://draw.example/#b=main' });
 
     assert.equal((await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, 'wrong')).status, 401);
     assert.equal((await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, '')).status, 401);

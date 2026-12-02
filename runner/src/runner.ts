@@ -8,7 +8,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { draw } from './agent';
-import { capture, checkout } from './checkout';
+import { checkout } from './checkout';
 import { prompt } from './prompts';
 import { startProxy } from './proxy';
 
@@ -64,16 +64,14 @@ export function validateJob(value: unknown, callbackUrl: string): Job {
   return Object.fromEntries(order.filter(k => job[k] !== undefined).map(k => [k, job[k]])) as unknown as Job;
 }
 
-/** checkout → capture → proxy → agent; the proxy and the checkout are always removed. */
+/** checkout → proxy → agent; the proxy and the checkout are always removed. */
 export async function runJob(job: Job): Promise<void> {
   const s = settings();
   const signal = AbortSignal.timeout(s.jobMinutes * 60_000);
-  const secrets = [job.cloneToken, job.boardKey];
   const work = await checkout(job, signal);
   let proxy: Awaited<ReturnType<typeof startProxy>> | undefined;
   try {
-    const cap = await capture(work.dir, s.mcpUrl, { signal, log: line => log(line, secrets) });
-    proxy = await startProxy({ mcpUrl: s.mcpUrl, boardKey: job.boardKey, board: job.board, capture: cap });
+    proxy = await startProxy({ mcpUrl: s.mcpUrl, boardKey: job.boardKey, board: job.board });
     const diff = work.changed === undefined ? undefined : { changed: work.changed, patch: work.patch ?? '' };
     await draw({ dir: work.dir, prompt: prompt(job, diff), proxy, signal });
   } catch (error) {

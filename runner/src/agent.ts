@@ -1,10 +1,13 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { settings } from './runner';
 
 const OUTPUT_MAX = 4 * 1024 * 1024;
+
+// Read rules cover Grep and Glob too: the CLI matches file permissions only against Read and Edit rules.
+const DENIED = ['Read(//proc/**)', 'Read(//etc/**)', 'Read(//home/**)', 'Read(//root/**)'];
 
 /**
  * One headless run of the agent over the checkout: read, grep and glob, plus the proxy's draw tools.
@@ -12,18 +15,22 @@ const OUTPUT_MAX = 4 * 1024 * 1024;
  */
 export async function draw(opts: { dir: string; prompt: string; proxy: { url: string; token: string }; signal: AbortSignal; command?: string; modelKey?: string; model?: string; maxUsd?: number }): Promise<void> {
   const s = settings();
+  // The file tools reach only the checkout (its real path); dontAsk denies every read the rule does not allow.
+  const dir = await realpath(opts.dir);
   const model = opts.model ?? s.model;
   const mcpConfig = JSON.stringify({ mcpServers: { draw: { type: 'http', url: opts.proxy.url, headers: { Authorization: `Bearer ${opts.proxy.token}` } } } });
   const args = [
     '-p', opts.prompt, '--setting-sources', '', '--strict-mcp-config', '--mcp-config', mcpConfig,
-    '--tools', 'Read,Grep,Glob', '--allowedTools', 'Read', 'Grep', 'Glob', 'mcp__draw', '--permission-mode', 'dontAsk',
+    '--tools', 'Read,Grep,Glob', '--allowedTools', `Read(/${dir}/**)`, 'mcp__draw', '--disallowedTools', ...DENIED, '--permission-mode', 'dontAsk',
     '--max-budget-usd', String(opts.maxUsd ?? s.maxUsd), '--output-format', 'json', ...(model ? ['--model', model] : []),
   ];
   const home = await mkdtemp(join(tmpdir(), 'draw-agent-home-'));
   try {
     const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      // shortcut: the agent runs as the runner's own user, so the runner's process environment is protected only by
+      // the tool rules above; give each job a separate user or sandbox if the agent ever gets more than file tools.
       const child = spawn(opts.command ?? 'claude', args, {
-        cwd: opts.dir, signal: opts.signal, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'],
+        cwd: dir, signal: opts.signal, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'],
         env: { PATH: process.env.PATH, HOME: home, ANTHROPIC_API_KEY: opts.modelKey ?? s.modelKey },
       });
       let stdout = '', stderr = '';

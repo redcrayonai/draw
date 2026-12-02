@@ -7,7 +7,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-const HIDDEN = new Set(['start_session', 'create_branch', 'submit_branch', 'open_incident', 'start_chat', 'start_tap', 'watch_marks', 'wait_for_marks', 'reply_to_mark']);
+const HIDDEN = new Set(['start_session', 'create_branch', 'submit_branch', 'open_incident', 'start_chat', 'start_tap', 'watch_marks', 'wait_for_marks', 'reply_to_mark', 'mark_checkpoint']);
 const PROTOCOL = '2025-06-18';
 const BODY_MAX = 4 * 1024 * 1024;
 
@@ -44,11 +44,11 @@ const toolText = (reply: Rpc | undefined) => {
   return content?.find(c => c.type === 'text')?.text ?? reply?.error?.message ?? '';
 };
 
-export async function startProxy(opts: { mcpUrl: string; boardKey: string; board: string; capture?: string }): Promise<{ url: string; token: string; close: () => Promise<void> }> {
+export async function startProxy(opts: { mcpUrl: string; boardKey: string; board: string }): Promise<{ url: string; token: string; close: () => Promise<void> }> {
   const call = upstream(opts.mcpUrl, opts.boardKey);
   await call('initialize', { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: 'draw-runner', version: '0.1.0' } });
   await call('notifications/initialized');
-  const started = await call('tools/call', { name: 'start_session', arguments: { link: opts.board, ...(opts.capture ? { capture: opts.capture } : {}) } });
+  const started = await call('tools/call', { name: 'start_session', arguments: { link: opts.board } });
   if (started?.error || started?.result?.isError) throw new Error(`start_session failed: ${toolText(started).slice(0, 500)}`);
   const boardId = (JSON.parse(toolText(started)) as { id?: unknown }).id;
   if (typeof boardId !== 'number' && typeof boardId !== 'string') throw new Error('start_session returned no board id');
