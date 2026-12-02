@@ -4,9 +4,10 @@ import { CHAT_AUTH_MS, CHAT_CLOSE, CHAT_MAX_AGENT_BYTES, CHAT_MAX_BYTES, CHAT_RE
 class Fake implements ChatSocket {
   sent: Record<string, unknown>[] = [];
   closedWith?: number;
+  reason?: string;
   constructor(public a: ChatAttachment | null) {}
   send(d: string) { this.sent.push(JSON.parse(d)); }
-  close(code: number) { this.closedWith = code; }
+  close(code: number, reason?: string) { this.closedWith = code; this.reason = reason; }
   attachment() { return this.a; }
   setAttachment(a: ChatAttachment) { this.a = a; }
 }
@@ -17,10 +18,14 @@ const traffic = (socket: Fake) => socket.sent.filter(frame => frame.type !== 'vi
 function setup() {
   let now = 1000;
   const sockets: Fake[] = [];
+  const db = { down: false };
   const links: Record<string, string[] | null> = { ada: ['agent-ada'], bob: ['agent-bob'], stranger: [], noread: null };
   const hub = new ChatHub({
     verifyAgent: async t => (t.startsWith('tok-') ? { agent: t.slice(4), board: 7n } : null),
-    linkedAgents: async t => links[t] ?? null,
+    linkedAgents: async t => {
+      if (db.down) throw new Error('database down');
+      return links[t] ?? null;
+    },
     now: () => now,
   }, () => sockets);
   const open = async (auth: string, role: string, session?: unknown) => {
@@ -29,10 +34,31 @@ function setup() {
     await hub.message(s, JSON.stringify({ auth, role, session }));
     return s;
   };
-  return { hub, open, links, sockets, tick: (ms: number) => { now += ms; } };
+  return { hub, open, links, db, sockets, tick: (ms: number) => { now += ms; } };
 }
 
 describe('ChatHub', () => {
+  it('says the check failed, not that access is denied, when the database cannot be asked', async () => {
+    const { open, db } = setup();
+    db.down = true;
+    const person = await open('ada', 'person');
+    expect(person.closedWith).toBe(CHAT_CLOSE.auth);
+    expect(person.reason).toBe('Chat could not check your access to this board. Retrying.');
+  });
+
+  it('keeps a working chat open when one periodic check cannot reach the database', async () => {
+    const { hub, open, db, tick } = setup();
+    const person = await open('ada', 'person');
+    tick(CHAT_REAUTH_MS);
+    db.down = true;
+    await hub.message(person, JSON.stringify({ auth: 'ada' }));
+    expect(person.closedWith).toBeUndefined();
+    db.down = false;
+    tick(CHAT_REAUTH_MS);
+    await hub.message(person, JSON.stringify({ auth: 'ada' }));
+    expect(person.closedWith).toBeUndefined();
+  });
+
   it('does not advertise sessions to an expired access lease when a helper reconnects', async () => {
     const { open, tick } = setup();
     const person = await open('ada', 'person');

@@ -10,6 +10,12 @@ beforeEach(() => {
 });
 
 describe('sqlAs', () => {
+  it('reaches the same path when the server address ends in a slash', async () => {
+    fetchMock.mockResolvedValue(new Response('[{"schema":{"elements":[]},"rows":[]}]'));
+    await dbHttp('http://db.test/', 'dash').sqlAs('user-tok', 'SELECT * FROM my_boards');
+    expect(fetchMock.mock.calls[0][0]).toBe('http://db.test/v1/database/dash/sql');
+  });
+
   it('posts the query as the caller and keys rows by column, big u64s exact', async () => {
     fetchMock.mockResolvedValue(
       new Response(

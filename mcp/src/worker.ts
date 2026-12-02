@@ -14,7 +14,7 @@ import { AUTH_MS, LiveHub, type Attachment, type LiveSocket } from './live';
 import { CHAT_AUTH_MS, ChatHub, identityHex, type ChatAttachment, type ChatSocket } from './chat';
 import { origins } from './env';
 import { identityFromClaims } from '../../shared/identity';
-import { dbHttp } from '../../shared/db-http';
+import { dbHttp, DbError } from '../../shared/db-http';
 
 export class User extends DurableObject<Env> {
   private readonly ledger = new UserLedger(this.ctx.storage);
@@ -75,13 +75,21 @@ export class Capture extends DurableObject<Env> {
   }
 }
 
-/** Whether a canvas token can read the board: its own visible_board view, read as that token. */
+// A rejected token (401) is a plain "no" (false). Any other failure is logged with its cause and
+// thrown, so the hubs say "could not check", not "cannot read".
+function readFailed(view: string, e: unknown): false {
+  if (e instanceof DbError && e.status === 401) return false;
+  console.log(JSON.stringify({ event: 'board.read_failed', view, status: e instanceof DbError ? e.status : undefined, error: String(e).slice(0, 300) }));
+  throw e;
+}
+
+/** Whether a canvas token can read the board: its own visible_board view, read as that token. Throws when the database gives no answer. */
 async function canReadBoard(env: Env, token: string, board: bigint): Promise<boolean> {
   try {
     const rows = await dbHttp(env.DB_URL, env.DB_NAME).sqlAs(token, `SELECT id FROM visible_board WHERE id = ${board}`, AbortSignal.timeout(10_000));
     return rows.length > 0;
-  } catch {
-    return false;
+  } catch (e) {
+    return readFailed('visible_board', e);
   }
 }
 
@@ -159,13 +167,14 @@ export class Live extends DurableObject<Env> {
   }
 }
 
-/** The agents this canvas token linked (its own my_agent_links), or null when it cannot read the board. */
+/** The agents this canvas token linked (its own my_agent_links), or null when it cannot read the board. Throws when the database gives no answer. */
 async function linkedAgents(env: Env, token: string, board: bigint): Promise<string[] | null> {
   if (!(await canReadBoard(env, token, board))) return null;
   try {
     const rows = await dbHttp(env.DB_URL, env.DB_NAME).sqlAs(token, 'SELECT * FROM my_agent_links', AbortSignal.timeout(10_000));
     return rows.map(r => identityHex(r.agent)).filter((a): a is string => a !== undefined);
-  } catch {
+  } catch (e) {
+    readFailed('my_agent_links', e);
     return null;
   }
 }

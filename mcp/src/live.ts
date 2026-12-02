@@ -25,6 +25,7 @@ export interface LiveDeps {
   /** The board a publish token is for, or null when it is not a valid tap token. */
   verifyTap(token: string): Promise<{ board: bigint } | null>;
   /** Whether this canvas token can read the board. */
+  /** Throws when the database could not be asked. */
   canRead(token: string, board: bigint): Promise<boolean>;
   now(): number;
 }
@@ -132,6 +133,8 @@ export class LiveHub {
       if (!(await this.deps.canRead(token, BigInt(a.board)))) return ws.close(CLOSE.auth, 'You can no longer read this board.');
       const current = ws.attachment();
       if (current?.role === 'viewer') ws.setAttachment({ ...current, checked: now });
+    } catch {
+      // The database could not be asked: keep the viewer; ACCESS_TTL_MS ends it if this lasts.
     } finally {
       this.authing.delete(ws);
     }
@@ -158,7 +161,13 @@ export class LiveHub {
       for (const v of this.role('viewer')) v.send(json({ tap: 'connected' }));
       return;
     }
-    if (!(await this.deps.canRead(msg.auth, board))) return fail('You cannot read this board.');
+    let readable: boolean;
+    try {
+      readable = await this.deps.canRead(msg.auth, board);
+    } catch {
+      return fail('Live could not check your access to this board. Turn Live on again.');
+    }
+    if (!readable) return fail('You cannot read this board.');
     if (this.role('viewer').length >= MAX_VIEWERS) return ws.close(CLOSE.full, 'Too many viewers on this board right now.');
     ws.setAttachment({ role: 'viewer', board: a.board, at, live: false, checked: at });
     ws.send(json({ ok: true, role: 'viewer' }));
