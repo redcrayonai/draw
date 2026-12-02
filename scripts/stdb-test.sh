@@ -17,6 +17,8 @@
 #   scripts/stdb-test.sh versions                  start, publish fresh, run the dashboard's
 #                                                  Versions code against it and the store in
 #                                                  VERSIONS_S3_*, stop
+#   scripts/stdb-test.sh github                    start, publish fresh, run the GitHub plugin's
+#                                                  rules (scripts/verify-github-local.mjs), stop
 #   scripts/stdb-test.sh outside                   the outside-plugin builder with its test plugin
 #                                                  (scripts/fixtures/outside-plugin) on its own
 #                                                  disposable databases
@@ -134,6 +136,7 @@ suite() {
   # Versions serves the same issuer key and port, so it runs alone too.
   STDB_URL="$URL" STDB_DB="$DB" STDB_OWNER_TOKEN="$(cat "$ROOT/owner-token")" \
     node --test "$REPO/scripts/verify-versions-local.mjs"
+  github
   # Skips itself unless the module was published with REDCRAYON_LIMITS=on.
   STDB_URL="$URL" STDB_DB="$DB" STDB_OWNER_TOKEN="$(cat "$ROOT/owner-token")" \
     node --test "$REPO/scripts/verify-limits-local.mjs"
@@ -167,6 +170,12 @@ versions() {
     pnpm --dir "$REPO/web" exec vitest run ../plugins/versions/server/versions.e2e.test.ts
 }
 
+# GitHub plugin rules (PLUGINS.md): needs no object store; serves the test issuer, so runs alone.
+github() {
+  STDB_URL="$URL" STDB_DB="$DB" STDB_OWNER_TOKEN="$(cat "$ROOT/owner-token")" \
+    node --test "$@" "$REPO/scripts/verify-github-local.mjs"
+}
+
 cmd="${1:-}"
 shift || true
 case "$cmd" in
@@ -182,11 +191,11 @@ case "$cmd" in
     legacy
     suite "$@"
     ;;
-  parity|mcp|versions)
+  parity|mcp|versions|github)
     trap stop EXIT
     start
     publish
-    "$cmd"
+    "$cmd" "$@"
     ;;
   outside)
     # The builder starts and stops its own disposable databases.
@@ -202,7 +211,7 @@ case "$cmd" in
       node --test --experimental-test-isolation=none "$@" "$REPO/scripts/verify-issuers-local.mjs"
     ;;
   *)
-    echo "usage: scripts/stdb-test.sh run|start|publish|legacy|test|parity|mcp|versions|outside|failclosed|stop [node --test args]" >&2
+    echo "usage: scripts/stdb-test.sh run|start|publish|legacy|test|parity|mcp|versions|github|outside|failclosed|stop [node --test args]" >&2
     exit 2
     ;;
 esac

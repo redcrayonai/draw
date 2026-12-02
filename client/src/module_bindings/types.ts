@@ -563,6 +563,15 @@ export const GithubRepo = __t.object("GithubRepo", {
 });
 export type GithubRepo = __Infer<typeof GithubRepo>;
 
+export const GithubServiceInstalls = __t.object("GithubServiceInstalls", {});
+export type GithubServiceInstalls = __Infer<typeof GithubServiceInstalls>;
+
+export const GithubServicePulls = __t.object("GithubServicePulls", {});
+export type GithubServicePulls = __Infer<typeof GithubServicePulls>;
+
+export const GithubServiceRepos = __t.object("GithubServiceRepos", {});
+export type GithubServiceRepos = __Infer<typeof GithubServiceRepos>;
+
 export const GuestBoard = __t.object("GuestBoard", {
   identity: __t.identity(),
   boardId: __t.u64(),
@@ -842,6 +851,32 @@ export type MyFolderTeamGrants = __Infer<typeof MyFolderTeamGrants>;
 
 export const MyFolders = __t.object("MyFolders", {});
 export type MyFolders = __Infer<typeof MyFolders>;
+
+export const MyGithubInstall = __t.object("MyGithubInstall", {
+  workspaceId: __t.u64(),
+  account: __t.string(),
+  status: __t.string(),
+  limited: __t.bool(),
+});
+export type MyGithubInstall = __Infer<typeof MyGithubInstall>;
+
+export const MyGithubInstalls = __t.object("MyGithubInstalls", {});
+export type MyGithubInstalls = __Infer<typeof MyGithubInstalls>;
+
+export const MyGithubRepo = __t.object("MyGithubRepo", {
+  repoId: __t.u64(),
+  workspaceId: __t.u64(),
+  fullName: __t.string(),
+  boardId: __t.u64(),
+  boardSlug: __t.string(),
+  status: __t.string(),
+  mode: __t.string(),
+  error: __t.string(),
+});
+export type MyGithubRepo = __Infer<typeof MyGithubRepo>;
+
+export const MyGithubRepos = __t.object("MyGithubRepos", {});
+export type MyGithubRepos = __Infer<typeof MyGithubRepos>;
 
 export const MyGuestBoard = __t.object("MyGuestBoard", {});
 export type MyGuestBoard = __Infer<typeof MyGuestBoard>;
