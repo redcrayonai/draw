@@ -66,8 +66,8 @@ Each part has one public alias. The linked files define the exact exports.
 | Part | Alias | Exports |
 |---|---|---|
 | `module/` | `@draw/module` | [module/src/plugin-api.ts](../module/src/plugin-api.ts): schema primitives, bundle helpers, hashes, workspace access, plugin switch, `ModuleApi`, `ModulePart`. |
-| `server/` | `@draw/server` | [web/src/lib/server/plugin-api.ts](../web/src/lib/server/plugin-api.ts): environment, HTTP responses, database calls, logs, `PluginRequest`, `ServerPart`. |
-| `web/` | `@draw/client` | [web/src/lib/plugin-api.ts](../web/src/lib/plugin-api.ts): stores, links, session token, `Button`, connection and version types, `BoardPanelProps`, `WebPart`. |
+| `server/` | `@draw/server` | [web/src/lib/server/plugin-api.ts](../web/src/lib/server/plugin-api.ts): environment, HTTP responses, database calls, logs, `boardHref`, `PluginRequest`, `ServerPart`. |
+| `web/` | `@draw/client` | [web/src/lib/plugin-api.ts](../web/src/lib/plugin-api.ts): stores, links, session token, `Button`, connection and version types, `BoardPanelProps`, `WorkspacePanelProps`, `WebPart`. |
 | `client/` | `@draw/canvas` | [client/src/plugin-api.ts](../client/src/plugin-api.ts): `Canvas`, `CanvasBoard`, `CanvasNode`, `CanvasPanel`, `CanvasAgent`, `AgentReply`, `AgentConversation`, `CanvasPart`. Types only. |
 
 Non-test code imports only its own alias or relative files within its own part.
@@ -126,6 +126,10 @@ Export any of these from `web/index.ts`:
 
 - `BoardPanel`: a Svelte component with `boardId: bigint`, `workspaceId: bigint`,
   `canEdit: boolean`, and `disabled: boolean` props.
+- `WorkspacePanel`: a Svelte component with `workspaceId: bigint`,
+  `canManage: boolean` (true for owners and admins), and `disabled: boolean` props.
+  The Plugins settings page mounts it under the plugin's row, only while the
+  plugin is on for that workspace and available, inside an error boundary.
 - `attach(conn, stale)`: attach subscriptions after a database connection opens.
   When `stale()` is true, ignore callbacks.
 - `reset()`: clear plugin state when the dashboard resets its connection.

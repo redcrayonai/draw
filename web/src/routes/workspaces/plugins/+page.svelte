@@ -4,6 +4,7 @@
   import { callReducer } from '$lib/reducer';
   import { myWorkspaces, workspaceState, settingsWorkspace, managesWorkspace } from '$lib/workspaces';
   import { pluginCatalog, pluginOn, workspacePlugins } from '$lib/plugins';
+  import { WEB_PARTS } from '$lib/plugin-mounts';
   import Segmented from '$lib/components/Segmented.svelte';
   // the workspace a page shows comes from its link (?workspace=)
   const chosen = $derived(page.url.searchParams.get('workspace') ?? '');
@@ -49,6 +50,17 @@
           </div>
           <Segmented label={plugin.name} hideLabel options={['off', 'on'] as const} value={on ? 'on' : 'off'}
             disabled={disabled || !admin || !plugin.available} onchange={(v) => toggle(plugin.id, v === 'on')} />
+          {#if on && plugin.available}
+            {@const Panel = WEB_PARTS.find((part) => part.id === plugin.id)?.web.WorkspacePanel}
+            {#if Panel}
+              <div class="panel">
+                <svelte:boundary>
+                  <Panel workspaceId={workspace.id} canManage={admin} {disabled} />
+                  {#snippet failed()}<p role="alert">This plugin's panel failed. The rest of the page works.</p>{/snippet}
+                </svelte:boundary>
+              </div>
+            {/if}
+          {/if}
         </div>
       {/each}
     </div>
@@ -60,6 +72,7 @@
     padding: 18px 0; border-bottom: 1px solid var(--rc-divider); }
   .setting h2 { margin: 0; font: 500 13px/1.4 var(--rc-sans); color: var(--rc-ink); }
   .setting .workspace-hint { margin: 2px 0 0; }
+  .panel { grid-column: 1 / -1; }
   .need { color: var(--rc-ink); }
   @media (max-width: 600px) { .setting { grid-template-columns: minmax(0, 1fr); } }
 </style>

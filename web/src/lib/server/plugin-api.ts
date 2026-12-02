@@ -4,6 +4,7 @@ export { env } from '$env/dynamic/private';
 export { bearer, fail, notConfigured } from './http';
 export { callAs, procedureAs, sqlAs, DbError } from './board-db';
 export { log } from './log';
+export { boardHref } from '$shared/board-link';
 
 export type PluginRequest = { request: Request; url: URL; path: string[] };
 export type ServerPart = {

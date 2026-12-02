@@ -12,7 +12,9 @@ export type { DbConnection } from '../module_bindings';
 export type { MyBoardVersion } from '../module_bindings/types';
 
 export type BoardPanelProps = { boardId: bigint; workspaceId: bigint; canEdit: boolean; disabled: boolean };
+export type WorkspacePanelProps = { workspaceId: bigint; canManage: boolean; disabled: boolean };
 export type WebPart = {
+  WorkspacePanel?: Component<WorkspacePanelProps>;
   BoardPanel?: Component<BoardPanelProps>;
   attach?: (conn: DbConnection, stale: () => boolean) => void;
   reset?: () => void;
