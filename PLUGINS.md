@@ -662,6 +662,9 @@ the install link to the code host and picks repositories. The install returns
 to `/api/plugins/github/setup` with a signed state that names the workspace and
 a user authorization code. The server accepts the installation only when that
 code-host account can see it, so nobody claims another organization's
+installation. The state is a stored random value that is also set as a cookie
+in the browser that pressed Connect, and setup refuses a return whose cookie
+does not match, so a link passed to someone else cannot attach their
 installation. An installation belongs to one workspace. The server, as the
 service, records the install, creates each repository's main board in the
 workspace with `viewer` as the members' role, and sends a `main` job.

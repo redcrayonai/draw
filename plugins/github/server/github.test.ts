@@ -229,19 +229,22 @@ describe('connect', () => {
     const response = await connect();
     expect(response.status).toBe(200);
     const { installUrl } = await response.json();
-    expect(reducers()).toEqual(['create_workspace_service_account', 'create_workspace_api_key', 'github_begin_connect']);
+    expect(reducers()).toEqual(['github_begin_connect', 'create_workspace_service_account', 'create_workspace_api_key', 'github_begin_connect']);
     expect(calls.every((c) => c.token === 'person-token')).toBe(true);
-    expect(calls[0].args).toEqual([1, 'GitHub plugin', 'editor', true, []]);
-    const [accountId, keyId, keyHash, , role, allBoards, boardIds, expires] = calls[1].args;
+    expect(calls[0].args.slice(0, 3)).toEqual([1, 0, '']); // checks role and switch before anything is created
+    expect(calls[1].args).toEqual([1, 'GitHub plugin', 'editor', true, []]);
+    const [accountId, keyId, keyHash, , role, allBoards, boardIds, expires] = calls[2].args;
     expect(accountId).toBe(100);
     expect(keyId).toMatch(/^[0-9a-f]{32}$/);
     expect([role, allBoards, boardIds, expires]).toEqual(['editor', true, [], { none: [] }]);
-    const [workspaceId, serviceAccountId, runnerKey, nonce] = calls[2].args;
+    const [workspaceId, serviceAccountId, runnerKey, nonce] = calls[3].args;
+    expect(calls[0].args[3]).toBe(nonce);
     expect([workspaceId, serviceAccountId]).toEqual([1, 100]);
     expect(runnerKey).toMatch(new RegExp(`^rcak_${keyId}_[0-9a-f]{64}$`));
     expect(createHash('sha256').update(runnerKey).digest('hex')).toBe(keyHash);
     expect(nonce).toMatch(/^[0-9a-f]{64}$/);
     expect(installUrl).toBe(`https://github.com/apps/draw-boards/installations/new?state=${nonce}`);
+    expect(response.headers.get('set-cookie')).toBe(`github_connect=${nonce}; HttpOnly; SameSite=Lax; Path=/api/plugins/github/setup; Max-Age=3600; Secure`);
     expect(JSON.stringify(await connect().then((r) => r.json()))).not.toContain('rcak_');
   });
 
@@ -252,11 +255,15 @@ describe('connect', () => {
     expect(calls[0].args.slice(0, 3)).toEqual([1, 9, '']);
   });
 
-  it('passes a refusal on and needs a token', async () => {
+  it('passes a refusal on, creates no account or key, and needs a token', async () => {
     off = true;
     const response = await connect();
     expect(response.status).toBe(403);
     expect((await response.json()).error).toBe(`REJECTED: ${OFF}`);
+    expect(reducers()).toEqual(['github_begin_connect']);
+    expect(db.accounts).toEqual([]);
+    expect(db.keys).toEqual([]);
+    expect(response.headers.get('set-cookie')).toBeNull();
     expect((await hit('POST', 'connect', { body: JSON.stringify({ workspaceId: '1' }) })).status).toBe(401);
     expect((await hit('POST', 'connect', { body: JSON.stringify({ workspaceId: 'x' }), headers: { authorization: 'Bearer person-token' } })).status).toBe(400);
   });
@@ -265,13 +272,16 @@ describe('connect', () => {
 describe('setup', () => {
   const NONCE = 'f'.repeat(64);
   const pending = () => db.installs.push({ workspace_id: 1, installation_id: 0, account: '', runner_key: RUNNER_KEY, service_account_id: 9, nonce: NONCE, nonce_at: ts(1), status: 'pending', jobs_day: 0, jobs_count: 0 });
-  const setup = (query = `?installation_id=55&code=thecode&state=${NONCE}`) => hit('GET', 'setup', { query });
+  const CLEAR = 'github_connect=; HttpOnly; SameSite=Lax; Path=/api/plugins/github/setup; Max-Age=0; Secure';
+  const setup = (query = `?installation_id=55&code=thecode&state=${NONCE}`, cookie: string | null = `other=1; github_connect=${NONCE}`) =>
+    hit('GET', 'setup', { query, headers: cookie === null ? {} : { cookie } });
 
   it('records the install, adds each repository and sends its main job', async () => {
     pending();
     const response = await setup();
     expect(response.status).toBe(303);
     expect(response.headers.get('location')).toBe('/workspaces/plugins?workspace=1&github=connected');
+    expect(response.headers.get('set-cookie')).toBe(CLEAR);
     expect(reducers()).toEqual(['github_complete_install', 'github_add_repo', 'github_reserve_job']);
     expect(calls.every((c) => c.token === 'service-token')).toBe(true);
     expect(calls[0].args).toEqual([NONCE, 55, 'acme']);
@@ -310,9 +320,37 @@ describe('setup', () => {
     for (const q of ['?code=c&state=' + NONCE, '?installation_id=55&state=' + NONCE, '?installation_id=55&code=c', '?installation_id=x&code=c&state=' + NONCE]) {
       expect((await setup(q)).headers.get('location')).toBe('/workspaces/plugins?github=refused');
     }
-    expect((await setup(`?installation_id=55&code=c&state=${'e'.repeat(64)}`)).headers.get('location')).toBe('/workspaces/plugins?github=expired');
+    const unknown = await setup(`?installation_id=55&code=c&state=${'e'.repeat(64)}`, `github_connect=${'e'.repeat(64)}`);
+    expect(unknown.headers.get('location')).toBe('/workspaces/plugins?github=expired');
+    expect(unknown.headers.get('set-cookie')).toBe(CLEAR);
     expect(calls).toEqual([]);
     expect(host).toEqual([]);
+  });
+});
+
+describe('setup cookie', () => {
+  const NONCE = 'f'.repeat(64);
+  const pending = () => db.installs.push({ workspace_id: 1, installation_id: 0, account: '', runner_key: RUNNER_KEY, service_account_id: 9, nonce: NONCE, nonce_at: ts(1), status: 'pending', jobs_day: 0, jobs_count: 0 });
+  const setup = (headers: Record<string, string>) => hit('GET', 'setup', { query: `?installation_id=55&code=thecode&state=${NONCE}`, headers });
+
+  it("refuses a return without the connecting browser's cookie, before any code exchange or reducer", async () => {
+    pending();
+    for (const headers of [{}, { cookie: `github_connect=${'e'.repeat(64)}` }, { cookie: 'github_connect=' }, { cookie: `x_github_connect=${NONCE}` }]) {
+      const response = await setup(headers);
+      expect(response.status).toBe(303);
+      expect(response.headers.get('location')).toBe('/workspaces/plugins?github=refused');
+      expect(response.headers.get('set-cookie')).toContain('github_connect=; HttpOnly; SameSite=Lax; Path=/api/plugins/github/setup; Max-Age=0');
+    }
+    expect(calls).toEqual([]);
+    expect(host).toEqual([]);
+    expect(db.installs[0].status).toBe('pending');
+  });
+
+  it('proceeds with the matching cookie', async () => {
+    pending();
+    const response = await setup({ cookie: `github_connect=${NONCE}` });
+    expect(response.headers.get('location')).toBe('/workspaces/plugins?workspace=1&github=connected');
+    expect(reducers()[0]).toBe('github_complete_install');
   });
 });
 
@@ -519,6 +557,28 @@ describe('callback', () => {
     expect(patch.body.body).toBe(`The board for this pull request could not be drawn. The next push tries again.\n\n**Board of this pull request:** ${link}`);
   });
 
+  it('posts no comment when a newer push replaced the job while its callback was recorded', async () => {
+    const jobId = await opened();
+    // the newer push lands between the callback's lookup and its job_done
+    const real = fetchMock.getMockImplementation()!;
+    let raced = false;
+    fetchMock.mockImplementation(async (input, init) => {
+      if (!raced && String(input).endsWith('/call/github_job_done')) {
+        raced = true;
+        Object.assign(db.pulls[0], { head_sha: SHA('f'), state: 'sent', job_id: 'b'.repeat(8) + '-0000-0000-0000-' + 'b'.repeat(12) });
+      }
+      return real(input, init);
+    });
+    try {
+      expect((await callback({ jobId, status: 'ready', error: '' })).status).toBe(200);
+    } finally {
+      fetchMock.mockImplementation(real);
+    }
+    expect(raced).toBe(true);
+    expect(host.some((h) => h.url.includes('/comments'))).toBe(false);
+    expect(reducers()).not.toContain('github_set_comment');
+  });
+
   it('an unknown jobId answers 200 and posts no comment', async () => {
     await opened();
     calls = [];
@@ -552,6 +612,14 @@ describe('retry', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ outcome: 'sent' });
     expect(runner[0].body).toMatchObject({ kind: 'main', headSha: SHA('d') });
+  });
+
+  it('re-sends a failed update as an update from the drawn commit, never a main job onto a drawn board', async () => {
+    connected();
+    db.repos[0].status = 'failed';
+    listed();
+    expect((await retry()).status).toBe(200);
+    expect(runner[0].body).toMatchObject({ kind: 'update', baseSha: SHA('a'), headSha: SHA('d') });
   });
 
   it('re-sends a drawing job sent over 30 minutes ago, not a recent one', async () => {

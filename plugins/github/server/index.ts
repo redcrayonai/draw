@@ -46,30 +46,39 @@ async function newKey() {
   return { keyId, keyHash: hex(await sha256(token)), token };
 }
 
+// The state also lives in the browser that pressed Connect: a link passed to someone else cannot attach their installation.
+const COOKIE = 'github_connect';
+const stateCookie = (value: string, maxAge: number, url: URL) =>
+  `${COOKIE}=${value}; HttpOnly; SameSite=Lax; Path=/api/plugins/github/setup; Max-Age=${maxAge}${url.protocol === 'https:' ? '; Secure' : ''}`;
+const cookieOf = (request: Request) =>
+  request.headers.get('cookie')?.split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) ?? '';
+
 /** Connect, as the owner or admin: a service account and key for the runner (once per workspace), then the install link. */
-async function connect({ request }: PluginRequest) {
+async function connect({ request, url }: PluginRequest) {
   const token = bearer(request);
   if (!token) return fail(401, 'REJECTED: sign in again; this request had no session token.');
   const body = await request.json().catch(() => null);
   if (!isId(body?.workspaceId)) return fail(400, 'REJECTED: send workspaceId as a decimal workspace id.');
   const workspaceId = BigInt(body.workspaceId);
   try {
+    const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
     const old = await installIn(workspaceId);
-    let serviceAccountId = old?.serviceAccountId ?? 0n;
-    let runnerKey = '';
+    // First as a check of the caller's role and the plugin switch (it keeps a stored key): nothing is created before it passes.
+    await callAs(token, 'github_begin_connect', [workspaceId, old?.serviceAccountId ?? 0n, '', nonce]);
     if (!old?.runnerKey) {
       await callAs(token, 'create_workspace_service_account', [workspaceId, NAME, 'editor', true, []]);
       const ids = (await sqlAs(token, `SELECT * FROM my_workspace_service_accounts WHERE workspace_id = ${workspaceId}`))
         .filter((r) => r.name === NAME).map((r) => BigInt(r.id as number));
       if (!ids.length) throw new Error('the new service account is not listed');
-      serviceAccountId = ids.reduce((a, b) => (b > a ? b : a)); // the newest
+      const serviceAccountId = ids.reduce((a, b) => (b > a ? b : a)); // the newest
       const key = await newKey();
       await callAs(token, 'create_workspace_api_key', [serviceAccountId, key.keyId, key.keyHash, NAME, 'editor', true, [], { none: [] }]);
-      runnerKey = key.token;
+      await callAs(token, 'github_begin_connect', [workspaceId, serviceAccountId, key.token, nonce]);
     }
-    const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
-    await callAs(token, 'github_begin_connect', [workspaceId, serviceAccountId, runnerKey, nonce]);
-    return json({ installUrl: `https://github.com/apps/${encodeURIComponent(env.GITHUB_APP_SLUG!)}/installations/new?state=${nonce}` });
+    return json(
+      { installUrl: `https://github.com/apps/${encodeURIComponent(env.GITHUB_APP_SLUG!)}/installations/new?state=${nonce}` },
+      { headers: { 'set-cookie': stateCookie(nonce, 3600, url) } },
+    );
   } catch (e) {
     return failure(e, 'github.setup');
   }
@@ -79,13 +88,20 @@ async function connect({ request }: PluginRequest) {
  * The browser's return from the install, with no session: the stored nonce names the workspace, and the
  * person's code-host account must see the installation. Only then does the service change anything.
  */
-async function setup({ url }: PluginRequest) {
+async function setup({ request, url }: PluginRequest) {
   const page = (outcome: string, workspaceId?: bigint) => new Response(null, {
     status: 303,
-    headers: { location: `/workspaces/plugins?${workspaceId === undefined ? '' : `workspace=${workspaceId}&`}github=${outcome}` },
+    headers: {
+      location: `/workspaces/plugins?${workspaceId === undefined ? '' : `workspace=${workspaceId}&`}github=${outcome}`,
+      'set-cookie': stateCookie('', 0, url),
+    },
   });
   const id = url.searchParams.get('installation_id'), code = url.searchParams.get('code'), state = url.searchParams.get('state') ?? '';
   if (!isId(id) || !code || !NONCE.test(state)) return page('refused');
+  if (!(await sameSecret(cookieOf(request), state))) {
+    log('warn', 'github.setup', { outcome: 'refused', reason: 'cookie' });
+    return page('refused');
+  }
   const installationId = BigInt(id);
   let workspaceId: bigint | undefined;
   try {
@@ -221,7 +237,12 @@ async function callback({ request }: PluginRequest) {
       log('info', 'github.callback', { ...fields, outcome: 'refused' }, e);
       return ok();
     }
-    if (job.pull) await comment(job.repo, job.pull, body.status);
+    if (job.pull) {
+      // A newer push may have replaced this job before job_done ran; the module then ignored it, and so does the comment.
+      const pull = await pullOf(job.repo.repoId, job.pull.number);
+      if (pull && pull.jobId === body.jobId && (pull.state === 'ready' || pull.state === 'failed')) await comment(job.repo, pull, body.status);
+      else log('info', 'github.callback', { ...fields, outcome: 'replaced' });
+    }
     else if (body.status === 'ready') await sendWaiting(job.repo);
     log('info', 'github.callback', { ...fields, outcome: 'recorded' });
   } catch (e) {
@@ -271,7 +292,8 @@ async function retry({ request }: PluginRequest) {
     const quiet = repo?.status === 'drawing' && BigInt(Date.now()) * 1000n - repo.sentAt > STALE_MICROS;
     if (!repo || (repo.status !== 'failed' && !quiet)) return fail(409, 'REJECTED: this board is not failed or stuck, so nothing was sent.');
     const head = await headOf(await appToken(repo.installationId, { repositoryId: repo.repoId }), repo.fullName, repo.defaultBranch);
-    return json({ outcome: await send('main', repo, undefined, { head }) });
+    // As a push does: a drawn main board gets an update, never a second whole drawing.
+    return json({ outcome: await send(repo.mainSha ? 'update' : 'main', repo, undefined, { base: repo.mainSha || undefined, head }) });
   } catch (e) {
     return failure(e, 'github.job');
   }
