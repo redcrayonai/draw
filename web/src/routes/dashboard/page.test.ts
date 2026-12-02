@@ -735,6 +735,24 @@ describe('folders on the dashboard', () => {
     await vi.waitFor(() => expect(h.goto).toHaveBeenCalledWith('/dashboard?workspace=1&db=redcrayon-test'));
   });
 
+  it('searches the shown folder and every folder below it, not one level', async () => {
+    seed();
+    h.url = new URL('http://localhost/dashboard?workspace=1');
+    render(Page);
+    expect(tile('refund-job')).toBeNull();
+    await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'refund' } });
+    expect(tile('refund-job')).toBeInTheDocument();
+    expect(screen.getByText('1 board · 1 folder · 1 shown')).toBeInTheDocument();
+  });
+
+  it('searches below the shown folder, never beside or above it', async () => {
+    seed();
+    h.url = new URL('http://localhost/dashboard?workspace=1&folder=2');
+    render(Page);
+    await fireEvent.input(screen.getByRole('searchbox'), { target: { value: 'e' } });
+    expect([tile('checkout-flow'), tile('refund-job'), tile('ledger')].map(Boolean)).toEqual([true, true, false]); // ledger is in the folder above
+  });
+
   it('counts the tiles a page lists, and says how many show only when a filter hides some', async () => {
     seed();
     h.url = new URL('http://localhost/dashboard?workspace=1');

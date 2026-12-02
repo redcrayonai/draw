@@ -307,6 +307,10 @@ describe('BoardCard tags row', () => {
     expect(screen.queryByRole('button', { name: 'Add tag' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove tag q4' })).toBeNull();
   });
+  it('offers no tags on a board outside every workspace: the module tags workspace boards only', () => {
+    render(BoardCard, { props: { board: myBoard(), permission: { ...perm(true), workspaceId: 0n }, tags: [], ontags: vi.fn() } });
+    expect(screen.queryByRole('button', { name: 'Add tag' })).toBeNull();
+  });
   it('shows the refusal when saving fails', async () => {
     const ontags = vi.fn().mockRejectedValue(new Error('tag rule: tags are at most 40 characters.'));
     render(BoardCard, { props: { board: myBoard({ access: 'team' }), permission: perm(true), tags: [], ontags } });

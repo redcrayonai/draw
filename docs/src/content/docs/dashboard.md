@@ -28,7 +28,7 @@ After creating it, use **Open in canvas** to start drawing.
 
 ## Organize boards in folders
 
-A folder holds boards and other folders, up to five levels deep.
+A folder holds boards and other folders, up to five levels deep. A workspace holds at most 100 folders.
 
 - To create a folder, choose **new**, then **folder**. Inside a folder, **new** also creates a board there.
 - On a folder page, **folder actions** has **rename**, **move folder** and **delete**. Your folder role decides which appear.

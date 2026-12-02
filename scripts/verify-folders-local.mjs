@@ -209,6 +209,39 @@ test('a guest cannot create a folder', async () => {
   await denied(g, 'create_folder', [W, P, named('guest-child')], /folder rule: guests/);
 });
 
+test('a workspace holds at most 100 folders', async () => {
+  const owner = person();
+  const W = await workspace(owner, 'folder-cap');
+  for (let n = 0; n < 99; n++) await ok(owner, 'create_folder', [W, 0, named(`cap-${n}`)]);
+  const last = await folder(owner, W);
+  await denied(owner, 'create_folder', [W, 0, named('one-too-many')], /folder rule: a workspace holds at most 100 folders/);
+  await ok(owner, 'delete_folder', [last]);
+  await ok(owner, 'create_folder', [W, 0, named('fits-again')]);
+});
+
+test('a folder manager with no role above sees the folders above a board filed in it', async () => {
+  const owner = person(), mgr = person();
+  const W = await workspace(owner, 'folder-manager-above');
+  await member(owner, W, mgr);
+  const P = await folder(owner, W), F = await folder(owner, W, { parentId: P });
+  await ok(owner, 'set_folder_member', [F, id(mgr), 'manager']);
+  assert.deepEqual(await myFolders(mgr, W), { [F]: 'manager' }, 'an empty folder reveals nothing above it');
+  const B = await board(owner, W, 'in-managed-folder');
+  await ok(owner, 'move_board_to_folder', [B, F]);
+  assert.deepEqual(await myFolders(mgr, W), { [P]: '', [F]: 'manager' });
+});
+
+test('a team manager grant on a board shows the folders above it', async () => {
+  const owner = person(), mgr = person();
+  const W = await workspace(owner, 'team-manager-above');
+  await member(owner, W, mgr);
+  const P = await folder(owner, W), B = await board(owner, W, 'team-managed');
+  await ok(owner, 'move_board_to_folder', [B, P]);
+  const T = await team(owner, W, mgr);
+  await ok(owner, 'set_workspace_board_team', [B, T, 'manager']);
+  assert.deepEqual(await myFolders(mgr, W), { [P]: '' });
+});
+
 test('a sixth nested level is refused', async () => {
   const owner = person();
   const W = await workspace(owner, 'folder-depth');

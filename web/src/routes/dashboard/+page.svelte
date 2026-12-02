@@ -26,7 +26,7 @@
   import { filterFeed } from '$lib/activity';
   import BoardCard from '$lib/components/BoardCard.svelte';
   import BoardTile from '$lib/components/BoardTile.svelte';
-  import { boardTags, folderTags, tagCounts, myFolders, boardFolders, folderGrants, folderTeamGrants, folderPath, boardsIn, folderCounts, withBranches, audienceChange, changeLines, canAddTo, placedIn, withoutAdmins, tilesOf } from '$lib/folders';
+  import { boardTags, folderTags, tagCounts, myFolders, boardFolders, folderGrants, folderTeamGrants, folderPath, boardsIn, folderCounts, withBranches, audienceChange, changeLines, canAddTo, placedIn, withoutAdmins, tilesOf, FOLDER_DEPTH } from '$lib/folders';
   import FolderHeader from '$lib/components/FolderHeader.svelte';
   import TagPill from '$lib/components/TagPill.svelte';
   import TagChip from '$lib/components/TagChip.svelte';
@@ -61,20 +61,22 @@
   const versionByBoard = $derived(new Map($architectureVersions.map((v) => [v.boardId, v])));
   const inFolder = $derived(folderCounts(tilesOf(scopedBoards, versionByBoard), $boardFolders, visible, $myFolders));
   const folderHref = (id: bigint) => appHref(`/dashboard?workspace=${chosen}&folder=${id}`);
-  const canFolder = $derived(!!workspace && canAddTo(folder, workspace.role) && path.length < 5);
+  // a search looks through the shown folder and every folder below it, as it did before folders
+  const pool = $derived(!workspace || !query.trim() ? listed : folder ? scopedBoards.filter(b => folderPath($myFolders, placed(b.boardId)).some(f => f.id === folder.id)) : scopedBoards);
+  const canFolder = $derived(!!workspace && canAddTo(folder, workspace.role) && path.length < FOLDER_DEPTH);
   const canBoard = $derived(folder ? canAddTo(folder, workspace?.role ?? '') : true);
   let tagFilter = $state('');
   $effect.pre(() => { tagFilter = page.url.searchParams.get('tag') ?? ''; });
   const tagList = $derived(tagCounts(listed, $boardTags));
   // a tag that left the list stops filtering, so no board stays hidden behind a pill that is gone
   const activeTag = $derived(tagList.some(t => t.tag === tagFilter) ? tagFilter : '');
-  const shown = $derived(sortBoards(filterBoards(listed, query, facet), sort).filter(b => !activeTag || ($boardTags.get(b.boardId) ?? []).includes(activeTag)));
+  const shown = $derived(sortBoards(filterBoards(pool, query, facet), sort).filter(b => !activeTag || ($boardTags.get(b.boardId) ?? []).includes(activeTag)));
   const suggestions = $derived([...new Set([...$boardTags.values(), ...$folderTags.values()].flat())].sort());
   const gallery = $derived(withBranches(shown, versionByBoard));
   // the count counts tiles: a branch folded onto its base is a line, not a board of its own
   const tileCount = $derived(tilesOf(listed, versionByBoard).length);
   const facets = $derived(accessFacets(tilesOf(listed, versionByBoard), []));
-  const filtered = $derived(shown.length !== listed.length ? ` · ${gallery.tiles.length} shown` : '');
+  const filtered = $derived(query.trim() || shown.length !== listed.length ? ` · ${gallery.tiles.length} shown` : '');
   const scope = $derived(chosen === '0' ? 'outside every workspace' : workspace ? `in ${workspace.name}` : '');
   // sessions an agent checkpointed in the last hour, newest first; the minute tick ages them on a quiet tab
   let now = $state(Date.now());
@@ -278,7 +280,7 @@
           />
         {:else}
           <div class="state">
-            {#if listed.length === 0}
+            {#if pool.length === 0}
               <p>{folder ? 'No boards in this folder yet.' : subfolders.length ? 'No boards outside the folders yet.' : 'No boards yet.'}</p>
               {#if canBoard}<Button variant="primary" disabled={$stdbState.status !== 'live'} onclick={() => (creating = true)}>new board</Button>{/if}
             {:else if query.trim()}

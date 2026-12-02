@@ -33,6 +33,7 @@ export function folderOfBoard(ctx: any, boardId: bigint): bigint {
 
 /** The folder chain's grants for `identity`; team grants count only for a full member, as on boards. */
 export function folderInputs(ctx: any, folderId: bigint, workspaceId: bigint, identity: any, member: any): RoleInputs {
+  if (folderId === 0n) return { workspace: '', team: '', direct: '' };
   const chain = folderChain((id: bigint) => ctx.db.folder.id.find(id), folderId, workspaceId);
   const teams = new Set<bigint>();
   if (member?.role === 'member') for (const m of ctx.db.workspaceTeamMember.member.filter(identity)) if (ctx.db.workspaceTeam.id.find(m.teamId)?.workspaceId === workspaceId) teams.add(m.teamId);
@@ -88,8 +89,10 @@ function myFolders(ctx: any, managed = true): Map<bigint, { folder: any; role: s
     const folders = new Map<bigint, any>([...ctx.db.folder.workspaceId.filter(m.workspaceId)].map((f: any) => [f.id, f]));
     const find = (id: bigint) => folders.get(id);
     const team = new Map<bigint, string>();
+    const teamIds: bigint[] = [];
     if (m.role === 'member') for (const tm of ctx.db.workspaceTeamMember.member.filter(ctx.sender)) {
       if (ctx.db.workspaceTeam.id.find(tm.teamId)?.workspaceId !== m.workspaceId) continue;
+      teamIds.push(tm.teamId);
       for (const g of ctx.db.folderTeamGrant.teamId.filter(tm.teamId)) team.set(g.folderId, strongestRole(team.get(g.folderId) ?? '', g.role));
     }
     for (const folder of folders.values()) {
@@ -97,11 +100,21 @@ function myFolders(ctx: any, managed = true): Map<bigint, { folder: any; role: s
       const role = boardRole(m.role, inputs.workspace, inputs.team, inputs.direct);
       if (role) out.set(folder.id, { folder, role });
     }
-    // A branch's creator manages it with only editor on the base, so only a board filed in its own right counts.
-    if (managed) for (const scope of ctx.db.boardWorkspace.workspaceId.filter(m.workspaceId)) {
-      if (isBranch(ctx.db.architectureVersion.boardId.find(scope.boardId))) continue;
-      const chain = folderChain(find, folderOfBoard(ctx, scope.boardId), m.workspaceId);
-      if (chain.some(f => !out.has(f.id)) && humanBoardRole(ctx, scope.boardId) === 'manager') for (const f of chain) if (!out.has(f.id)) out.set(f.id, { folder: f, role: '' });
+    // An owner or admin already holds every folder.
+    if (!managed || m.role === 'owner' || m.role === 'admin') continue;
+    // Only these can make a person a board's manager: a grant to them or their team, or a folder they manage that holds it.
+    const boards = new Set<bigint>();
+    for (const g of ctx.db.workspaceBoardGrant.member.filter(ctx.sender)) if (g.role === 'manager') boards.add(g.boardId);
+    for (const teamId of teamIds) for (const g of ctx.db.workspaceTeamGrant.teamId.filter(teamId)) if (g.role === 'manager') boards.add(g.boardId);
+    for (const [id, { role }] of out) if (role === 'manager') {
+      for (const row of ctx.db.boardFolder.folderId.filter(id)) boards.add(row.boardId);
+      for (const row of ctx.db.historyFolder.folderId.filter(id)) for (const v of ctx.db.architectureVersion.historyId.filter(row.historyId)) boards.add(v.boardId);
+    }
+    for (const boardId of boards) {
+      // A branch's creator manages it with only editor on the base, so only a board filed in its own right counts.
+      if (ctx.db.boardWorkspace.boardId.find(boardId)?.workspaceId !== m.workspaceId || isBranch(ctx.db.architectureVersion.boardId.find(boardId))) continue;
+      const chain = folderChain(find, folderOfBoard(ctx, boardId), m.workspaceId);
+      if (chain.some(f => !out.has(f.id)) && humanBoardRole(ctx, boardId) === 'manager') for (const f of chain) if (!out.has(f.id)) out.set(f.id, { folder: f, role: '' });
     }
   }
   return out;
@@ -163,6 +176,7 @@ export function folderFeatures(db: any, hooks: any): any {
       if (!ctx.db.workspace.id.find(args.workspaceId) || !member) throw new SenderError('folder rule: workspace is unavailable');
       if (member.role === 'guest') throw new SenderError('folder rule: guests cannot create folders');
       if (destination(ctx, args.workspaceId, args.parentId) + 1 > LIMITS.folderDepth) throw tooDeep();
+      if ([...ctx.db.folder.workspaceId.filter(args.workspaceId)].length >= LIMITS.foldersPerWorkspace) throw new SenderError(`folder rule: a workspace holds at most ${LIMITS.foldersPerWorkspace} folders`);
       const folder = ctx.db.folder.insert({ id: 0n, workspaceId: args.workspaceId, parentId: args.parentId, name: named(args.name), defaultRole: 'none', createdBy: ctx.sender, createdAt: ctx.timestamp });
       ctx.db.folderGrant.insert({ id: 0n, folderId: folder.id, member: ctx.sender, role: 'manager' });
     }),

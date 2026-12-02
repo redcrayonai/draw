@@ -27,6 +27,8 @@ export const LIMITS = {
   forksPerBase: 20,
   /** Waiting mark seats one identity keeps on a board; a new seat replaces its oldest. */
   waitersPerIdentity: 4,
+  /** Folders in one workspace. */
+  foldersPerWorkspace: 100,
   /** Folder levels, root included. */
   folderDepth: 5,
   /** Tags on one board or folder. */

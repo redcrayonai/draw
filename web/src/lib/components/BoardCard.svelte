@@ -181,7 +181,7 @@
     {/if}
   {/if}
 
-  {#if ontags && (tags.length > 0 || permission?.canEdit)}
+  {#if native && ontags && (tags.length > 0 || permission?.canEdit)}
     <div class="tags"><span class="label">Tags</span><TagEditor {tags} {suggestions} disabled={disabled || !permission?.canEdit} onchange={ontags} /></div>
   {/if}
   {#if sharedLine}<p class="inherited">{sharedLine}</p>{/if}

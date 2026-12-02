@@ -100,6 +100,11 @@ export function tagCounts(boards: MyBoard[], tags: Map<bigint, string[]>): { tag
   return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 
+/** Keeps the stronger role for `key`. */
+const stronger = (into: Map<string, string>, key: string, role: string) => { if ((RANK[role] ?? 0) > (RANK[into.get(key) ?? ''] ?? 0)) into.set(key, role); };
+/** The stronger grant with its folder; on a tie the later (nearer) folder wins. */
+const nearer = (old: Inherited | undefined, role: string, folder: MyFolder): Inherited | undefined => ((RANK[role] ?? 0) > 0 && (RANK[role] ?? 0) >= (RANK[old?.role ?? ''] ?? 0) ? { role, folder } : old);
+
 export type RoleChange = { key: string; from: string; to: string };
 export type AudienceChange = { gains: string[]; loses: string[]; stronger: RoleChange[]; weaker: RoleChange[] };
 /** Who reaches a board (or, with `self`, the folder `from` and all inside it) after a move from `from` to `to`, by the strongest role each audience gets.
@@ -108,7 +113,7 @@ export function audienceChange(from: bigint, to: bigint, folders: MyFolder[], gr
   const reach = (path: MyFolder[], hidden: boolean) => {
     const ids = new Set(path.map(f => f.id));
     const roles = new Map<string, string>();
-    const add = (key: string, role: string) => { if ((RANK[role] ?? 0) > (RANK[roles.get(key) ?? ''] ?? 0)) roles.set(key, role); };
+    const add = (key: string, role: string) => stronger(roles, key, role);
     for (const f of path) add('everyone', f.defaultRole);
     for (const g of grants) if (ids.has(g.folderId)) add(`member:${g.member.toHexString()}`, g.role);
     for (const g of teamGrants) if (ids.has(g.folderId)) add(`team:${g.teamId}`, g.role);
@@ -212,11 +217,10 @@ export function sharedThrough(folders: MyFolder[], folderId: bigint, allGrants: 
   const hidden = hiddenAbove(chain);
   if (!via) return hidden ? { folder: undefined, text: '' } : null;
   const ids = new Set(chain.map(f => f.id));
-  const strongest = (into: Map<string, string>, key: string, role: string) => { if ((RANK[role] ?? 0) > (RANK[into.get(key) ?? ''] ?? 0)) into.set(key, role); };
   const everyone = new Map<string, string>(), byTeam = new Map<string, string>(), byPerson = new Map<string, string>();
-  for (const f of chain) strongest(everyone, '', f.defaultRole);
-  for (const g of teamGrants) if (ids.has(g.folderId)) strongest(byTeam, g.teamId.toString(), g.role);
-  for (const g of grants) if (ids.has(g.folderId)) strongest(byPerson, g.member.toHexString(), g.role);
+  for (const f of chain) stronger(everyone, '', f.defaultRole);
+  for (const g of teamGrants) if (ids.has(g.folderId)) stronger(byTeam, g.teamId.toString(), g.role);
+  for (const g of grants) if (ids.has(g.folderId)) stronger(byPerson, g.member.toHexString(), g.role);
   const teamLabel = (id: string) => { const t = teams.find(t => t.id.toString() === id); return t ? `${t.name} team` : `team ${id}`; };
   const people = ['manager', 'editor', 'viewer'].map(role => [role, [...byPerson.values()].filter(r => r === role).length] as const).filter(([, n]) => n > 0);
   const phrases = [
@@ -233,18 +237,15 @@ export const shareLine = (s: { folder: MyFolder | undefined; text: string }, on:
 
 export type Inherited = { role: string; folder: MyFolder };
 /** The strongest role a folder chain (root first) gives everyone in the workspace, named by the nearest folder giving it. */
-export const everyoneThrough = (path: MyFolder[]): Inherited | undefined =>
-  path.reduce<Inherited | undefined>((best, f) => ((RANK[f.defaultRole] ?? 0) > 0 && (RANK[f.defaultRole] ?? 0) >= (RANK[best?.role ?? ''] ?? 0) ? { role: f.defaultRole, folder: f } : best), undefined);
+export const everyoneThrough = (path: MyFolder[]): Inherited | undefined => path.reduce<Inherited | undefined>((best, f) => nearer(best, f.defaultRole, f), undefined);
 /** The strongest role each audience gets from the folders above `folderId` (not from it), named by the nearest folder giving it. */
 export function inheritedRoles(folders: MyFolder[], folderId: bigint, grants: FolderGrant[], teamGrants: FolderTeamGrant[]): { everyone?: Inherited; teams: Map<string, Inherited>; people: Map<string, Inherited> } {
   const above = folderPath(folders, folderId).filter(f => f.id !== folderId);
   const out = { everyone: undefined as Inherited | undefined, teams: new Map<string, Inherited>(), people: new Map<string, Inherited>() };
-  // root first, so on a tie the deeper (nearer) folder wins
-  const keep = (old: Inherited | undefined, role: string, folder: MyFolder) => ((RANK[role] ?? 0) > 0 && (RANK[role] ?? 0) >= (RANK[old?.role ?? ''] ?? 0) ? { role, folder } : old);
   for (const f of above) {
-    out.everyone = keep(out.everyone, f.defaultRole, f);
-    for (const g of teamGrants) if (g.folderId === f.id) { const k = g.teamId.toString(), v = keep(out.teams.get(k), g.role, f); if (v) out.teams.set(k, v); }
-    for (const g of grants) if (g.folderId === f.id) { const k = g.member.toHexString(), v = keep(out.people.get(k), g.role, f); if (v) out.people.set(k, v); }
+    out.everyone = nearer(out.everyone, f.defaultRole, f);
+    for (const g of teamGrants) if (g.folderId === f.id) { const k = g.teamId.toString(), v = nearer(out.teams.get(k), g.role, f); if (v) out.teams.set(k, v); }
+    for (const g of grants) if (g.folderId === f.id) { const k = g.member.toHexString(), v = nearer(out.people.get(k), g.role, f); if (v) out.people.set(k, v); }
   }
   return out;
 }
