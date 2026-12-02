@@ -1,0 +1,41 @@
+{{- if .Values.github.appId }}
+{{- $name := include "draw.name" . -}}
+{{ include "draw.service" (list . "runner" 8788) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-runner
+  labels: {{- include "draw.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{- include "draw.selector" (list . "runner") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "draw.selector" (list . "runner") | nindent 8 }}
+    spec:
+      {{- include "draw.podSpec" . | nindent 6 }}
+      containers:
+        - name: runner
+          image: {{ include "draw.image" (list . "runner") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - { name: PORT, value: "8788" }
+            - { name: GITHUB_CALLBACK_URL, value: "http://{{ $name }}-dashboard:5174/api/plugins/github/callback" }
+            - { name: RUNNER_MCP_URL, value: "http://{{ $name }}-mcp:8080/mcp" }
+            - { name: RUNNER_MODEL, value: {{ .Values.github.model | quote }} }
+            - { name: RUNNER_MAX_USD, value: {{ .Values.github.maxUsd | quote }} }
+            - { name: RUNNER_JOB_MINUTES, value: {{ .Values.github.jobMinutes | quote }} }
+            {{- include "draw.secretEnv" (list . "GITHUB_RUNNER_SECRET" "github-runner-secret") | nindent 12 }}
+            {{- include "draw.secretEnv" (list . "RUNNER_MODEL_KEY" "github-model-key") | nindent 12 }}
+          ports: [{ name: http, containerPort: 8788 }]
+          readinessProbe:
+            tcpSocket: { port: 8788 }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          resources: {{- toYaml .Values.runner.resources | nindent 12 }}
+      volumes:
+        # counts toward the memory limit, as the tmpfs in compose.prod.yml
+        - name: tmp
+          emptyDir: { medium: Memory, sizeLimit: {{ .Values.runner.tmpSize }} }
+{{- end }}

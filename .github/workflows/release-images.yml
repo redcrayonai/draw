@@ -3,7 +3,7 @@
 #
 #   1. builds them for the runner and checks them: the entrypoint tests, the
 #      vendor scan over each image's files, and the compose.prod.yml smoke;
-#   2. pushes ghcr.io/redcrayonai/redcrayon-{canvas,dashboard,mcp,module-setup,importer}:<version>
+#   2. pushes ghcr.io/redcrayonai/redcrayon-{canvas,dashboard,mcp,module-setup,importer,runner}:<version>
 #      for both platforms, and ghcr.io/redcrayonai/draw-builder:<version> (outside plugins)
 #      for linux/amd64. The JavaScript builds run once, on the runner's
 #      platform; arm64 only adds binaries and copies files (under QEMU);

@@ -121,6 +121,16 @@ services:
       VERSIONS_S3_REGION: ${VERSIONS_S3_REGION:-}
       VERSIONS_S3_ACCESS_KEY_ID: ${VERSIONS_S3_ACCESS_KEY_ID:-}
       VERSIONS_S3_SECRET_ACCESS_KEY: ${VERSIONS_S3_SECRET_ACCESS_KEY:-}
+      # GitHub plugin (.env.example): offered when every GITHUB_ setting is set; the runner needs --profile github.
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+      GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
+      GITHUB_APP_CLIENT_SECRET: ${GITHUB_APP_CLIENT_SECRET:-}
+      GITHUB_RUNNER_URL: http://runner:8788
+      GITHUB_RUNNER_SECRET: &github-secret ${GITHUB_RUNNER_SECRET:-}
+      GITHUB_CALLBACK_URL: &github-callback http://dashboard:5174/api/plugins/github/callback
     # Settings of outside plugins (.env.example). The settings above win over this file.
     env_file:
       - path: plugins.env
@@ -172,6 +182,27 @@ services:
       - /tmp:size=${IMPORTER_TMP_SIZE:-2g}
     # the tmpfs counts toward this: room for a full /tmp plus node, git and go list
     mem_limit: ${IMPORTER_MEM_LIMIT:-6g}
+
+  # Draws GitHub boards (the GitHub plugin). Off unless started with --profile github.
+  runner:
+    profiles: [github]
+    image: ghcr.io/redcrayonai/redcrayon-runner:${REDCRAYON_VERSION}
+    restart: unless-stopped
+    environment:
+      PORT: "8788"
+      GITHUB_RUNNER_SECRET: *github-secret
+      GITHUB_CALLBACK_URL: *github-callback
+      RUNNER_MCP_URL: http://mcp:8788/mcp
+      RUNNER_MODEL_KEY: ${RUNNER_MODEL_KEY:-}
+      RUNNER_MODEL: ${RUNNER_MODEL:-}
+      RUNNER_MAX_USD: ${RUNNER_MAX_USD:-}
+      RUNNER_JOB_MINUTES: ${RUNNER_JOB_MINUTES:-}
+    # Untrusted repositories are checked out under /tmp: a sized tmpfs, as for the importer.
+    tmpfs:
+      - /tmp:size=${RUNNER_TMP_SIZE:-2g}
+    # the tmpfs counts toward this
+    mem_limit: ${RUNNER_MEM_LIMIT:-6g}
+    depends_on: [mcp]
 
 configs:
   caddyfile:

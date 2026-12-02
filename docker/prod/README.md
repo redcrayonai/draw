@@ -10,6 +10,7 @@ This directory builds them.
 | `redcrayon-mcp` | The agent server Worker on workerd, `:8788`; Durable Objects on `/data` |
 | `redcrayon-module-setup` | One-shot: migrations, module publish (update only), service identities, seed |
 | `redcrayon-importer` | The repository import runner (`importer/Dockerfile`) |
+| `redcrayon-runner` | The GitHub plugin's runner (`runner/Dockerfile`); starts only with `--profile github` |
 
 Build all of them for this machine (tags `ghcr.io/redcrayonai/redcrayon-*:dev`):
 

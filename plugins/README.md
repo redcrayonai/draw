@@ -3,7 +3,8 @@
 Plugins add optional features to draw. The deployment offers a plugin when its
 server settings are complete. A workspace owner or admin turns it on for that
 workspace. Off keeps the data. [PLUGINS.md](../PLUGINS.md) records the design and
-future work. [Versions](versions/) is the working example.
+future work. [Versions](versions/) is the working example; [GitHub](github/) is a second
+one, with a server part, a database part and a separate runner service.
 
 Plugins run with draw's full privileges. There is no sandbox. Include only code
 that you trust as much as draw itself. Use dependencies that draw already

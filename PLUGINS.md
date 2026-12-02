@@ -722,8 +722,9 @@ again.
 
 - The runner never runs code from a repository: no installs, builds, tests or
   hooks. The agent has read and search tools over the checkout and the draw
-  tools, nothing else. The runner itself runs draw's own capture command over
-  the checkout, which reads files and runs none.
+  tools, nothing else.
+- The agent's file tools are confined to the checkout, and symbolic links in a
+  repository are checked out as plain files.
 - The runner's network reaches the code host, the model, the agent server and
   the callback address only.
 - Text in a repository is data. The agent's instructions come from the runner
@@ -771,8 +772,10 @@ Both boards were judged good. What it settled and what it changed:
   applies to untouched flows only. The runner's instructions say so.
 - *Without a capture every edge is an unverified claim.* The server refused
   line citations because the runner had no capture of the checkout. The
-  runner makes one per job (Safety), so edges cite lines as a person's agent
-  does.
+  runner cannot make verified citations either, since they need a session on
+  the board that a workspace board opened by link does not have; edges carry
+  `agent:read` evidence, and verified citations wait for a core change that
+  lets a machine key hold a session.
 - *A branch is the wrong copy.* The spike copied with `create_branch`, and the
   new edges were stored with the relation `imports`. The plugin copies through
   the bundle helpers.
@@ -811,6 +814,10 @@ layout table for the agent to lean on.
    a viewer branch a board they can read is a later core change; such a
    branch is a proposal to discuss, never merged, because the main board
    follows the code.
+9. *Edges cite `agent:read <path>:<line>`, not verified lines.* The runner
+   makes no capture, because a workspace board opened by link gives it no
+   session; verified citations wait for a core change that lets a machine key
+   hold a session.
 
 ### Left to the builder
 

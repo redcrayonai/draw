@@ -97,6 +97,31 @@ importer:
     limits:
       memory: 6Gi
 
+# GitHub plugin (optional, SELF_HOSTING.md). Set every value to offer the plugin and
+# start the runner; the runner secret is generated when empty, as secrets.importRunnerSecret is.
+github:
+  appId: ""
+  privateKey: ""   # PKCS#8 PEM
+  webhookSecret: ""
+  slug: ""
+  clientId: ""
+  clientSecret: ""
+  runnerSecret: ""
+  # the key of the model provider the runner's agent uses
+  modelKey: ""
+  model: ""
+  maxUsd: ""
+  jobMinutes: ""
+
+runner:
+  # Repositories are checked out under /tmp, a memory-backed volume.
+  tmpSize: 2Gi
+  resources:
+    requests:
+      memory: 512Mi
+    limits:
+      memory: 6Gi
+
 drain:
   schedule: "*/5 * * * *"
   image: curlimages/curl:8.23.0
