@@ -211,7 +211,7 @@ describe('a machine role instead of keys', () => {
   beforeEach(() => { env.VERSIONS_S3_ACCESS_KEY_ID = ''; env.VERSIONS_S3_SECRET_ACCESS_KEY = ''; });
 
   it('offers Versions with both keys or neither, never one', async () => {
-    const offered = async () => (await (await PLUGINS({} as never)).json()).plugins[0].available;
+    const offered = async () => (await (await PLUGINS({} as never)).json()).plugins.find((p: { id: string }) => p.id === 'versions').available;
     expect(await offered()).toBe(true);
     env.VERSIONS_S3_ACCESS_KEY_ID = 'key-id';
     expect(await offered()).toBe(false);
@@ -267,11 +267,11 @@ describe.each(['legacy', 'plugin'])('%s routes', (route) => {
   const post = (body: unknown, token = 'user-token') => new Request('http://dash.test/api/versions', { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
 
   it('offer Versions only when the operator configured all of it', async () => {
-    expect(await (await PLUGINS({} as never)).json()).toEqual({ plugins: [expect.objectContaining({ id: 'versions', available: true })] });
+    expect((await (await PLUGINS({} as never)).json()).plugins).toContainEqual(expect.objectContaining({ id: 'versions', available: true }));
     for (const name of STORAGE_VARS) {
       const saved = env[name];
       env[name] = ' ';
-      expect((await (await PLUGINS({} as never)).json()).plugins[0].available).toBe(false);
+      expect((await (await PLUGINS({} as never)).json()).plugins.find((p: { id: string }) => p.id === 'versions').available).toBe(false);
       const r = await SAVE({ request: post({ boardId: '2' }), url } as never);
       expect(r.status).toBe(503);
       expect(JSON.stringify(await r.json())).not.toMatch(/VERSIONS_|SPACETIME|secret/i);
@@ -281,7 +281,7 @@ describe.each(['legacy', 'plugin'])('%s routes', (route) => {
 
   it('a server missing its database settings still offers Versions, refuses saves, and logs what is missing', async () => {
     env.SPACETIMEDB_SERVICE_TOKEN = '';
-    expect((await (await PLUGINS({} as never)).json()).plugins[0].available).toBe(true);
+    expect((await (await PLUGINS({} as never)).json()).plugins.find((p: { id: string }) => p.id === 'versions').available).toBe(true);
     const r = await SAVE({ request: post({ boardId: '2' }), url } as never);
     expect(r.status).toBe(503);
     expect(JSON.stringify(await r.json())).not.toMatch(/SPACETIME|TOKEN/i);
