@@ -7,6 +7,7 @@ import type { Job } from './runner';
 
 const exec = promisify(execFile);
 const PATCH_MAX = 400_000;
+const CHANGED_MAX = 2_000;
 
 /** git's environment: no system or global config, no prompts, a scratch HOME. Never process.env. */
 const gitEnvironment = (home: string, config: [string, string][]): NodeJS.ProcessEnv => ({
@@ -48,7 +49,9 @@ export async function checkout(job: Job, signal: AbortSignal, options: { baseUrl
     if (job.kind === 'main' || !job.baseSha) return { dir, cleanup };
     const { stdout: changed } = await git(['--git-dir', gitDirectory, 'diff', '--no-ext-diff', '--no-textconv', '--name-status', job.baseSha, job.headSha]);
     const { stdout: patch } = await git(['--git-dir', gitDirectory, 'diff', '--no-ext-diff', '--no-textconv', job.baseSha, job.headSha]);
-    return { dir, changed: changed.trim(), patch: patch.slice(0, PATCH_MAX), cleanup };
+    const lines = changed.trim().split('\n');
+    const listed = lines.length > CHANGED_MAX ? [...lines.slice(0, CHANGED_MAX), `… and ${lines.length - CHANGED_MAX} more files`] : lines;
+    return { dir, changed: listed.join('\n'), patch: patch.slice(0, PATCH_MAX), cleanup };
   } catch (error) {
     await cleanup();
     throw error;

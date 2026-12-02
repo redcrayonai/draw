@@ -20,7 +20,8 @@ export async function draw(opts: { dir: string; prompt: string; proxy: { url: st
   const model = opts.model ?? s.model;
   const mcpConfig = JSON.stringify({ mcpServers: { draw: { type: 'http', url: opts.proxy.url, headers: { Authorization: `Bearer ${opts.proxy.token}` } } } });
   const args = [
-    '-p', opts.prompt, '--setting-sources', '', '--strict-mcp-config', '--mcp-config', mcpConfig,
+    // The prompt goes on stdin: with a diff it can pass Linux's 128 KiB limit on one argv string.
+    '-p', '--setting-sources', '', '--strict-mcp-config', '--mcp-config', mcpConfig,
     '--tools', 'Read,Grep,Glob', '--allowedTools', `Read(/${dir}/**)`, 'mcp__draw', '--disallowedTools', ...DENIED, '--permission-mode', 'dontAsk',
     '--max-budget-usd', String(opts.maxUsd ?? s.maxUsd), '--output-format', 'json', ...(model ? ['--model', model] : []),
   ];
@@ -30,9 +31,11 @@ export async function draw(opts: { dir: string; prompt: string; proxy: { url: st
       // shortcut: the agent runs as the runner's own user, so the runner's process environment is protected only by
       // the tool rules above; give each job a separate user or sandbox if the agent ever gets more than file tools.
       const child = spawn(opts.command ?? 'claude', args, {
-        cwd: dir, signal: opts.signal, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'],
-        env: { PATH: process.env.PATH, HOME: home, ANTHROPIC_API_KEY: opts.modelKey ?? s.modelKey },
+        cwd: dir, signal: opts.signal, killSignal: 'SIGKILL', stdio: ['pipe', 'pipe', 'pipe'],
+        env: { PATH: process.env.PATH, HOME: home, ANTHROPIC_API_KEY: opts.modelKey ?? s.modelKey, DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
       });
+      child.stdin.on('error', () => {}); // a child that exits before reading reports through its exit code
+      child.stdin.end(opts.prompt);
       let stdout = '', stderr = '';
       child.stdout.on('data', chunk => { if (stdout.length < OUTPUT_MAX) stdout += chunk; });
       child.stderr.on('data', chunk => { if (stderr.length < OUTPUT_MAX) stderr += chunk; });

@@ -77,6 +77,27 @@ test('a newer job for the same pull request replaces the queued one; the queue h
   } finally { await h.close(); }
 });
 
+test('an update replaces a queued first draw but keeps it a first draw', async () => {
+  let release!: () => void;
+  const started: Job[] = [];
+  const h = await harness(async request => { started.push(request); if (started.length === 1) await new Promise<void>(resolve => { release = resolve; }); });
+  const { pull: _p, title: _t, baseSha: _b, ...main } = job;
+  const newer = 'c'.repeat(40);
+  try {
+    assert.equal((await h.post({ ...main, jobId: 'running', kind: 'main', repository: 'owner/other' })).status, 202);
+    assert.equal((await h.post({ ...main, jobId: 'first-draw', kind: 'main' })).status, 202);
+    assert.equal((await h.post({ ...main, jobId: 'push', kind: 'update', baseSha: sha, headSha: newer, cloneToken: 'ghs_newer' })).status, 202);
+    release();
+    await tick();
+    assert.deepEqual(started.map(j => j.jobId), ['running', 'push']);
+    assert.equal(started[1].kind, 'main');
+    assert.equal(started[1].headSha, newer);
+    assert.equal(started[1].cloneToken, 'ghs_newer');
+    assert.equal(started[1].baseSha, undefined);
+    assert.ok(!h.callbacks.some(c => c.body.jobId === 'first-draw'));
+  } finally { await h.close(); }
+});
+
 test('a failed job calls back failed with the job secrets removed', async () => {
   const h = await harness(async request => { throw new Error('x ' + request.cloneToken + ' ' + request.boardKey); });
   try {
@@ -107,18 +128,23 @@ test('draw starts the agent with only PATH, HOME and the model key, and rejects 
   const fake = join(scratch, 'fake-agent');
   const record = join(scratch, 'record.json');
   await writeFile(fake, `#!/usr/bin/env node
-require('fs').writeFileSync(${JSON.stringify(record)}, JSON.stringify({ env: process.env, argv: process.argv.slice(2), cwd: process.cwd() }));
-process.stdout.write(JSON.stringify({ type: 'result', is_error: process.argv.includes('fail-me') }));
+const stdin = require('fs').readFileSync(0, 'utf8');
+require('fs').writeFileSync(${JSON.stringify(record)}, JSON.stringify({ env: process.env, argv: process.argv.slice(2), cwd: process.cwd(), stdin }));
+process.stdout.write(JSON.stringify({ type: 'result', is_error: stdin === 'fail-me' }));
 `);
   await chmod(fake, 0o755);
   const proxy = { url: 'http://127.0.0.1:1/', token: 'proxy-token' };
   try {
     await draw({ dir: scratch, prompt: 'draw it', proxy, signal: AbortSignal.timeout(10000), command: fake, modelKey: 'model-key', maxUsd: 3, model: 'some-model' });
-    const seen = JSON.parse(await readFile(record, 'utf8')) as { env: Record<string, string>; argv: string[]; cwd: string };
-    assert.deepEqual(Object.keys(seen.env).filter(k => !['PWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'].includes(k)).sort(), ['ANTHROPIC_API_KEY', 'HOME', 'PATH']);
+    const seen = JSON.parse(await readFile(record, 'utf8')) as { env: Record<string, string>; argv: string[]; cwd: string; stdin: string };
+    assert.deepEqual(Object.keys(seen.env).filter(k => !['PWD', 'SHLVL', '_', '__CF_USER_TEXT_ENCODING'].includes(k)).sort(), ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_AUTOUPDATER', 'HOME', 'PATH']);
+    assert.equal(seen.env.DISABLE_AUTOUPDATER, '1');
+    assert.equal(seen.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, '1');
     assert.equal(seen.env.ANTHROPIC_API_KEY, 'model-key');
     assert.notEqual(seen.env.HOME, process.env.HOME);
-    assert.deepEqual(seen.argv.slice(0, 2), ['-p', 'draw it']);
+    assert.deepEqual(seen.argv.slice(0, 3), ['-p', '--setting-sources', ''], 'no setting source: the repository settings never load');
+    assert.equal(seen.stdin, 'draw it');
+    assert.ok(!seen.argv.includes('draw it'), 'the prompt is not on argv');
     const dir = await realpath(scratch);
     const allowed = seen.argv.slice(seen.argv.indexOf('--allowedTools') + 1, seen.argv.indexOf('--disallowedTools'));
     assert.deepEqual(allowed, [`Read(/${dir}/**)`, 'mcp__draw']);
@@ -129,6 +155,11 @@ process.stdout.write(JSON.stringify({ type: 'result', is_error: process.argv.inc
     for (const flag of ['--strict-mcp-config', '--permission-mode', 'dontAsk', 'mcp__draw', '--max-budget-usd', '3', '--model', 'some-model']) assert.ok(seen.argv.includes(flag), flag);
     const config = JSON.parse(seen.argv[seen.argv.indexOf('--mcp-config') + 1]);
     assert.deepEqual(config.mcpServers.draw, { type: 'http', url: proxy.url, headers: { Authorization: 'Bearer proxy-token' } });
+    const big = `review this\n${'+'.repeat(200_000)}\n`;
+    await draw({ dir: scratch, prompt: big, proxy, signal: AbortSignal.timeout(10000), command: fake, modelKey: 'k', maxUsd: 1 });
+    const large = JSON.parse(await readFile(record, 'utf8')) as { argv: string[]; stdin: string };
+    assert.equal(large.stdin, big, 'a 200 KB prompt arrives whole on stdin');
+    assert.ok(large.argv.every(a => a.length < 100_000), 'no argv string near the Linux limit');
     await assert.rejects(draw({ dir: scratch, prompt: 'fail-me', proxy, signal: AbortSignal.timeout(10000), command: fake, modelKey: 'k', maxUsd: 1 }));
   } finally { await rm(scratch, { recursive: true, force: true }); }
 });

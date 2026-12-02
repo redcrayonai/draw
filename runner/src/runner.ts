@@ -95,6 +95,7 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+const firstDraw = ({ baseSha: _base, ...job }: Job): Job => ({ ...job, kind: 'main' });
 const queueKey = (job: Job) => `${job.repository}#${job.kind === 'pull' ? job.pull : 'main'}`;
 
 export function createRunner(config: { secret: string; callbackUrl: string; runJob?: (job: Job) => Promise<void>; fetch?: typeof fetch }): Server {
@@ -142,7 +143,8 @@ export function createRunner(config: { secret: string; callbackUrl: string; runJ
       try { job = validateJob(await readBody(req), config.callbackUrl); }
       catch (error) { send(400, { error: message(error).slice(0, 200) }); return; }
       const same = queued.findIndex(q => queueKey(q) === queueKey(job));
-      if (same >= 0) queued[same] = job; // the older queued job is dropped and gets no callback
+      // The older queued job is dropped and gets no callback; a first draw still waiting stays a first draw, at the newer commit.
+      if (same >= 0) queued[same] = queued[same].kind === 'main' && job.kind === 'update' ? firstDraw(job) : job;
       else if (queued.length >= 20) { send(503, { error: 'The runner queue is full; retry later' }); return; }
       else queued.push(job);
       send(202, { jobId: job.jobId, status: 'queued' });

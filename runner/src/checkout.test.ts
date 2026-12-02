@@ -73,3 +73,32 @@ test('checkout fetches the pinned commits, runs no hook, keeps no token and list
     await assert.rejects(checkout(job({ headSha: 'c'.repeat(40) }), AbortSignal.timeout(30000), { baseUrl: f.baseUrl }));
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
+
+test('the changed list stops at 2,000 lines and says how many more', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'runner-checkout-many-'));
+  const work = join(root, 'work');
+  await mkdir(work, { recursive: true });
+  const git = async (...args: string[]) => (await exec('git', args, { cwd: work, env })).stdout.trim();
+  try {
+    await git('init', '-q', '-b', 'main');
+    await writeFile(join(work, 'a.txt'), 'a\n');
+    await git('add', '.');
+    await git('commit', '-q', '-m', 'one');
+    const baseSha = await git('rev-parse', 'HEAD');
+    await mkdir(join(work, 'many'));
+    await Promise.all(Array.from({ length: 2005 }, (_, i) => writeFile(join(work, 'many', `f${i}.txt`), `${i}\n`)));
+    await git('add', '.');
+    await git('commit', '-q', '-m', 'two');
+    const headSha = await git('rev-parse', 'HEAD');
+    await mkdir(join(root, 'remote', 'owner'), { recursive: true });
+    const bare = join(root, 'remote', 'owner', 'repo.git');
+    await exec('git', ['clone', '-q', '--bare', work, bare], { env });
+    await exec('git', ['--git-dir', bare, 'config', 'uploadpack.allowAnySHA1InWant', 'true'], { env });
+    const out = await checkout(job({ kind: 'update', baseSha, headSha }), AbortSignal.timeout(60000), { baseUrl: pathToFileURL(join(root, 'remote')).href });
+    try {
+      const lines = out.changed!.split('\n');
+      assert.equal(lines.length, 2001);
+      assert.equal(lines[2000], '… and 5 more files');
+    } finally { await out.cleanup(); }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
