@@ -14,16 +14,18 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 const { checkPlugins, pluginActions } = await import('./plugins.ts');
 const { PLUGIN_TABLES } = await import('./plugin-meta.generated.ts');
-const versionTables = Object.fromEntries(Object.keys(PLUGIN_TABLES).map(name => [name, {}]));
+const tablesOf = id => Object.fromEntries(Object.entries(PLUGIN_TABLES).filter(([, v]) => v.plugin === id).map(([name]) => [name, {}]));
+const versionTables = tablesOf('versions');
+const all = { versions: { tables: versionTables }, github: { tables: tablesOf('github') } };
 
 test('plugin tables match the manifest exactly and cannot replace core tables', () => {
-  assert.doesNotThrow(() => checkPlugins(['board'], { versions: { tables: versionTables } }));
-  assert.throws(() => checkPlugins(['boardVersion'], { versions: { tables: versionTables } }), /plugin rule:.*boardVersion/);
+  assert.doesNotThrow(() => checkPlugins(['board'], all));
+  assert.throws(() => checkPlugins(['boardVersion'], all), /plugin rule:.*boardVersion/);
   for (const tables of [{}, { ...versionTables, surprise: {} }, { ...versionTables, constructor: {} }]) {
-    assert.throws(() => checkPlugins([], { versions: { tables } }), /plugin rule:/);
+    assert.throws(() => checkPlugins([], { ...all, versions: { tables } }), /plugin rule:/);
   }
-  assert.throws(() => checkPlugins([], {}), /plugin rule:.*boardVersion/);
-  assert.throws(() => checkPlugins([], { versions: { tables: versionTables }, other: { tables: { boardVersion: {} } } }), /plugin rule:.*boardVersion/);
+  assert.throws(() => checkPlugins([], {}), /plugin rule:.*(boardVersion|githubInstall)/);
+  assert.throws(() => checkPlugins([], { ...all, other: { tables: { boardVersion: {} } } }), /plugin rule:.*boardVersion/);
 });
 
 test('plugin actions receive the shared API and merge without losing prototype-named actions', () => {

@@ -96,6 +96,47 @@ images on a cluster. Each release pushes it to
 For the prebuilt production stack, see
 [Upgrade and roll back](https://docs.redcrayon.ai/self-host/quickstart/#upgrade-and-roll-back).
 
+## GitHub plugin (optional)
+
+The GitHub plugin keeps one board per connected repository and draws one board
+for each pull request, then comments the board's link on the pull request
+([PLUGINS.md](PLUGINS.md)). It needs real sign-in, because workspaces do. A
+separate service, the runner, reads the code and draws the boards.
+
+1. Create a GitHub App. Permissions: contents read, pull requests write,
+   metadata read. Events: pull request, push, installation, installation
+   repositories. Tick **Request user authorization (OAuth) during
+   installation** and set the Callback URL to
+   `https://dash.DOMAIN/api/plugins/github/setup`: setup needs the code that
+   option sends, and with it ticked GitHub returns to the Callback URL, not a
+   Setup URL. Webhook URL: `https://dash.DOMAIN/api/plugins/github/webhook`,
+   with a webhook secret you choose. Make a client secret and a private key.
+   The return to the Callback URL must also carry the install link's `state`;
+   check this on the first real connect (a return without it is refused).
+2. Convert the private key to PKCS#8:
+   `openssl pkcs8 -topk8 -nocrypt -in app.pem`.
+3. Put these in `.env` ([.env.example](.env.example) describes each):
+   `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`,
+   `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`,
+   `GITHUB_RUNNER_SECRET` (make one with `openssl rand -hex 32`) and
+   `RUNNER_MODEL_KEY` (the key of the model provider the runner's agent uses).
+   The compose files set `GITHUB_RUNNER_URL` and `GITHUB_CALLBACK_URL` for you.
+   `RUNNER_MODEL`, `RUNNER_MAX_USD` and `RUNNER_JOB_MINUTES` are optional.
+4. Start the stack with the runner:
+   `docker compose -f compose.prod.yml --profile github up -d`. Without
+   `--profile github` no runner starts. On Kubernetes, set the `github` values
+   of the chart.
+5. A workspace owner or admin turns the plugin on under **Settings › Plugins**
+   and presses **Connect**, then picks repositories on GitHub.
+
+On Kubernetes the runner reaches the agent server at `https://mcp.<domain>/mcp`
+through the ingress; that address must resolve from inside the cluster, or set
+`github.mcpUrl`.
+
+The runner needs outbound access to the code host and the model provider, and
+nothing inbound: only the dashboard calls it, over the stack's network, and
+GitHub reaches only the dashboard.
+
 ## Versions (optional)
 
 The Versions plugin keeps saved versions of boards in an S3-compatible bucket

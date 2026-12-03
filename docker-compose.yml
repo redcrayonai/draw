@@ -114,6 +114,16 @@ services:
       VERSIONS_S3_REGION: ${VERSIONS_S3_REGION:-}
       VERSIONS_S3_ACCESS_KEY_ID: ${VERSIONS_S3_ACCESS_KEY_ID:-}
       VERSIONS_S3_SECRET_ACCESS_KEY: ${VERSIONS_S3_SECRET_ACCESS_KEY:-}
+      # GitHub plugin (SELF_HOSTING.md): offered when every GITHUB_ setting is set in .env; the runner starts with --profile github.
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+      GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
+      GITHUB_APP_CLIENT_SECRET: ${GITHUB_APP_CLIENT_SECRET:-}
+      GITHUB_RUNNER_URL: http://localhost:3102
+      GITHUB_RUNNER_SECRET: &github-secret ${GITHUB_RUNNER_SECRET:-}
+      GITHUB_CALLBACK_URL: &github-callback http://localhost:5174/api/plugins/github/callback
     # Settings of outside plugins (.env.example). The settings above win over this file.
     env_file:
       - path: plugins.env
@@ -130,6 +140,21 @@ services:
       # shortcut: fixed secret; the runner is reachable only inside the stack's network
       IMPORT_RUNNER_SECRET: *import-secret
       IMPORT_CALLBACK_URL: *import-callback
+    depends_on: [spacetimedb]
+
+  runner:
+    profiles: [github]
+    build: runner
+    network_mode: service:spacetimedb
+    environment:
+      PORT: "3102"
+      GITHUB_RUNNER_SECRET: *github-secret
+      GITHUB_CALLBACK_URL: *github-callback
+      RUNNER_MCP_URL: http://localhost:8788/mcp
+      RUNNER_MODEL_KEY: ${RUNNER_MODEL_KEY:-}
+      RUNNER_MODEL: ${RUNNER_MODEL:-}
+      RUNNER_MAX_USD: ${RUNNER_MAX_USD:-}
+      RUNNER_JOB_MINUTES: ${RUNNER_JOB_MINUTES:-}
     depends_on: [spacetimedb]
 
 volumes:

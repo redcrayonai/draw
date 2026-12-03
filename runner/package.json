@@ -1,0 +1,25 @@
+{
+  "name": "redcrayon-runner",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/runner.ts",
+    "test": "node --import tsx --test src/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6"
+  },
+  "pnpm": {
+    "ignoredBuiltDependencies": [
+      "esbuild"
+    ]
+  },
+  "packageManager": "pnpm@10.34.5",
+  "license": "Apache-2.0"
+}
