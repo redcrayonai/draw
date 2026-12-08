@@ -16,6 +16,7 @@ server-side rules in the database module.
 | `shared/` | Code used by several packages (board links, identity, OIDC, capture) |
 | `helper/` | The `redcrayon` CLI: capture, tap, marks |
 | `importer/` | Codebase import and `fork-board` |
+| `runner/` | The GitHub plugin's runner: clones a repository and drives an agent that draws its boards |
 | `plugins/` | Optional draw features: manifest plus database, server, and UI parts ([author guide](plugins/README.md)) |
 | `plugin/` | Claude Code plugin (`@redcrayonai/draw`): skill, hooks, MCP config |
 | `e2e/` | Playwright browser journeys |

@@ -35,6 +35,17 @@ spec:
             - { name: VERSIONS_S3_REGION, value: {{ .Values.versions.region | quote }} }
             {{- include "draw.secretEnv" (list . "VERSIONS_S3_ACCESS_KEY_ID" "versions-access-key-id") | nindent 12 }}
             {{- include "draw.secretEnv" (list . "VERSIONS_S3_SECRET_ACCESS_KEY" "versions-secret-access-key") | nindent 12 }}
+            {{- if .Values.github.appId }}
+            - { name: GITHUB_APP_ID, value: {{ .Values.github.appId | quote }} }
+            - { name: GITHUB_APP_SLUG, value: {{ .Values.github.slug | quote }} }
+            - { name: GITHUB_APP_CLIENT_ID, value: {{ .Values.github.clientId | quote }} }
+            - { name: GITHUB_RUNNER_URL, value: "http://{{ $name }}-runner:8788" }
+            - { name: GITHUB_CALLBACK_URL, value: "http://{{ $name }}-dashboard:5174/api/plugins/github/callback" }
+            {{- include "draw.secretEnv" (list . "GITHUB_APP_PRIVATE_KEY" "github-app-private-key") | nindent 12 }}
+            {{- include "draw.secretEnv" (list . "GITHUB_WEBHOOK_SECRET" "github-webhook-secret") | nindent 12 }}
+            {{- include "draw.secretEnv" (list . "GITHUB_APP_CLIENT_SECRET" "github-app-client-secret") | nindent 12 }}
+            {{- include "draw.secretEnv" (list . "GITHUB_RUNNER_SECRET" "github-runner-secret") | nindent 12 }}
+            {{- end }}
             {{- include "draw.secretEnv" (list . "POSTGRES_PASSWORD" "postgres-password") | nindent 12 }}
             {{- include "draw.secretEnv" (list . "IMPORT_RUNNER_SECRET" "import-runner-secret") | nindent 12 }}
             {{- include "draw.stateEnv" (list . "SPACETIMEDB_SERVICE_TOKEN" "service-token") | nindent 12 }}

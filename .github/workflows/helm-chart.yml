@@ -29,6 +29,8 @@ jobs:
           helm template draw charts/draw "$@" --set auth.provider=oidc --set auth.oidcIssuer=https://id.example.com \
             --set auth.oidcClientId=draw --set auth.requireAuth=true --set pluginSettings.EXAMPLE=1 \
             --set versions.endpoint=https://s3.example.com --set versions.bucket=b --set versions.region=r \
+            --set github.appId=1 --set github.slug=app --set github.clientId=c --set github.privateKey=k \
+            --set github.webhookSecret=w --set github.clientSecret=s --set github.modelKey=m \
             --set 'imagePullSecrets[0].name=registry' >"$out/oidc.yaml"
           docker run --rm -v "$out:/m:ro" ghcr.io/yannh/kubeconform:v0.7.0 -strict -summary /m
 

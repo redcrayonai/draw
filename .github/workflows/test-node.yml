@@ -1,9 +1,11 @@
-# Unit tests for the two packages no other workflow covers.
+# Unit tests for the packages no other workflow covers.
 #
 #   - importer/ holds the repository import runner (a deployed HTTP service
 #     that clones untrusted public repositories) and the graph extractor. Its
 #     Go tests use a local `replace` directive, so they need a toolchain but
 #     never the network; Go is pinned to the version importer/Dockerfile ships.
+#   - runner/ holds the GitHub plugin's runner (an HTTP service that clones
+#     repositories and drives an agent). Its tests need Node only.
 #   - module/ holds the architecture graph rules shared by the reducer, the
 #     canvas and the dashboard. The suite is plain node:test over
 #     module/src/architecture.ts, so that job needs Node and nothing else —
@@ -52,6 +54,33 @@ jobs:
 
       - name: Test
         working-directory: importer
+        run: pnpm test
+
+  runner:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: runner/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: runner/pnpm-lock.yaml
+
+      - name: Install runner dependencies
+        working-directory: runner
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        working-directory: runner
+        run: pnpm run typecheck
+
+      - name: Test
+        working-directory: runner
         run: pnpm test
 
   module:

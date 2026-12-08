@@ -584,3 +584,247 @@ settings (the server log does). Object keys contain workspace and board ids only
 | Server: storage retries, overwrite refusal, chunking, lost answers, routes, UI | `pnpm -C web test` |
 | End to end with a local S3-compatible store | `VERSIONS_S3_…=… scripts/stdb-test.sh versions` |
 | Browser: turn on, save, restore, open, turn off | `VERSIONS_S3_…=… pnpm -C e2e test tests/board-versions.spec.ts` |
+
+## GitHub
+
+Status: design, 2026-12-01. A throwaway spike of the runner ran on 2026-11-24
+(see Spike). Nothing else is built.
+
+A workspace connects a repository. draw keeps one **main board** of that
+repository, and draws one **PR board** for every pull request: a copy of the
+main board as it was when the pull request opened, on which the runner edits
+and colors only what the pull request adds, changes and removes. The plugin
+comments the board's link on the pull request. Every workspace member can view
+both boards.
+
+**Intent.** A reviewer opens a pull request and sees what changed as a picture,
+with no one having drawn anything. The effort asked of the team is one install.
+
+**Goals.**
+
+- Connect a repository once; the main board appears without further input.
+- Every pull request gets a board within minutes of opening, and the board
+  follows later pushes.
+- One implementation for every deployment: the same plugin and the same runner
+  image run self-hosted and hosted.
+- No new board rules. The drawer uses the tools any agent uses.
+
+**Non-goals (first version).** Other code hosts; pull requests from forks; check
+runs; review comments as marks; private-repository imports for the existing
+importer; redrawing the main board from scratch on a schedule; per-repository
+settings beyond connect, disconnect and compare mode; choosing which pull
+requests get a board; pull requests into a branch other than the default one;
+people editing these boards.
+
+**Anti-goals.** Code from a pull request running anywhere; a repository token
+kept after its job; a board visible outside the workspace that connected the
+repository; public text that names a model vendor or a deployment.
+
+### Approaches
+
+| Approach | Trade-off |
+|---|---|
+| Link the session board the pull request's author already drew | Small and needs no model, but a pull request made without draw gets nothing |
+| The author's CI runs their agent with a workspace key | No runner to operate, but setup per repository and nothing on install |
+| **A runner the deployment operates draws from the code (chosen)** | The largest build, and the only one where a board appears for every pull request with one install |
+
+For where the model runs: a runner container behind a URL (chosen), a managed
+agent service, or the chat plugin's agent. The container is chosen because it
+is one implementation for hosted and self-hosted, follows the import runner's
+seam, and leaves the plugin unaware of what draws. A deployment may put
+anything behind the URL later without a plugin change.
+
+### Parts
+
+| Part | Where | Does |
+|---|---|---|
+| Plugin | `plugins/github/` | Webhook receiver, connect and disconnect, job dispatch, callback, pull-request comment, dashboard row |
+| Tables | `plugins/github/module/` | `githubInstall` (installation ↔ workspace, one workspace per installation, and the runner's key), `githubRepo` (repository ↔ main board, the commit it shows, compare mode, `board: "outlives"`), `githubPull` (pull request ↔ PR board, head commit, job state and time sent, `board: "outlives"`) |
+| Runner | a new image beside `importer/` | Clones at a pinned commit, runs a headless coding agent that reads the code and draws through the agent server, calls back |
+| Agent server | `mcp/` | Unchanged |
+
+The database part uses plain tables and reducers only: no scheduled tables and
+no views that depend on a clock, so it runs on whichever database engine draw
+uses.
+
+Settings (the plugin is offered only when all are set): `GITHUB_APP_ID`,
+`GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_SLUG`,
+`GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_RUNNER_URL`,
+`GITHUB_RUNNER_SECRET`, `GITHUB_CALLBACK_URL`. The model's key is a setting of
+the runner, never of the plugin.
+
+### Flows
+
+**Connect.** A workspace owner or admin presses Connect on the plugin's row.
+That one action, as the person, creates a workspace service account and key
+with edit access for the runner; the server keeps the key. The person follows
+the install link to the code host and picks repositories. The install returns
+to `/api/plugins/github/setup` with a signed state that names the workspace and
+a user authorization code. The server accepts the installation only when that
+code-host account can see it, so nobody claims another organization's
+installation. The state is a stored random value that is also set as a cookie
+in the browser that pressed Connect, and setup refuses a return whose cookie
+does not match, so a link passed to someone else cannot attach their
+installation. An installation belongs to one workspace. The server, as the
+service, records the install, creates each repository's main board in the
+workspace with `viewer` as the members' role, and sends a `main` job.
+
+**Pull request opened or pushed.** The webhook arrives at
+`/api/plugins/github/webhook`. The server checks the signature, finds the
+repository's workspace, and checks the workspace switch. Only pull requests
+into the default branch, from the same repository and not drafts, get a board.
+On open it copies the main board into the PR board through the bundle helpers,
+with `viewer` for members, and records it; on a push it reuses that board. A
+pull request opened while the first `main` job runs waits for it. The server
+sends a `pull` job with the base and head commits. A newer push replaces a
+queued job for the same pull request. When the job calls back `ready`, the
+server posts or updates one comment with the board link (`boardHref`).
+
+**Default branch pushed.** Every push to the default branch, a merge or a
+direct push, sends an `update` job: the runner applies that change to the main
+board. A merged pull request's board stays as the record.
+
+**Compare mode.** `githubRepo.mode` is `frozen` (the only mode built first): a
+PR board keeps the main board of the moment it opened, and its colors carry
+the change, so later merges never show up as its own. `live`, a PR board that
+follows the main board as it moves, is reserved for later; the dashboard shows
+the setting with one choice until then.
+
+**Pull request closed unmerged, repository removed, app uninstalled.** Nothing
+is deleted. The rows are marked and no more jobs are sent.
+
+### How a PR board shows the change
+
+Green is added, orange is changed, red is removed; a removed node or edge
+stays on the board in red. Everything the pull request did not touch stays
+uncolored and in place. A changed node's doc says what it now does and what
+the pull request changed. One note above the board carries the pull request's
+title, one sentence on what it does, and the legend.
+
+### Job contract
+
+`POST <GITHUB_RUNNER_URL>` with `Authorization: Bearer <secret>`:
+
+```json
+{ "jobId": "…", "kind": "main | pull | update", "repository": "owner/name",
+  "pull": 12, "title": "…", "baseSha": "…", "headSha": "…", "cloneToken": "…", "board": "<board link>",
+  "boardKey": "…", "callbackUrl": "…" }
+```
+
+`title` is the pull request's title, sent with `pull` jobs only, for the note on its board.
+
+The callback is `{ jobId, status: "ready" | "failed", error }` with the same
+secret, as the import runner's is. `cloneToken` is an installation token
+limited to that repository and to reading contents; it expires within the
+hour and is never stored. `pull` lets the runner drop a queued job a newer one
+replaces. Nothing watches for a job that never calls back: the next event for
+that pull request, or the dashboard row, sees the old `sent` time and sends
+again.
+
+### Safety
+
+- The runner never runs code from a repository: no installs, builds, tests or
+  hooks. The agent has read and search tools over the checkout and the draw
+  tools, nothing else.
+- The agent's file tools are confined to the checkout, and symbolic links in a
+  repository are checked out as plain files.
+- The runner's network reaches the code host, the model, the agent server and
+  the callback address only.
+- Text in a repository is data. The agent's instructions come from the runner
+  alone. The runner, not the model, holds the key and calls the draw tools
+  with the job's board filled in, so the model can neither see the key nor
+  name another board.
+- The runner's key can edit every board of its workspace and is kept in a
+  private plugin table. A short-lived key for one board would be better and
+  needs a core rule; it comes later.
+- Webhooks are verified with the shared secret in constant time before any
+  work; a repeated delivery id does nothing.
+- Each workspace has a daily job limit; past it, pull requests get no board
+  and the plugin's row says so.
+
+### Code text
+
+Boards store code text only when the board's owner allows it
+(`storesCode`), and a workspace board has no such owner, so these boards store
+none at first: nodes name files and link to the code host at the job's commit.
+Whether a workspace's boards store code becomes a workspace setting, a core
+change of its own that ships first or after: `code_consent` already reserves
+an `org` key beside `user`. Once a workspace allows it, the runner adds code
+refs.
+
+### Spike, 2026-11-24
+
+A headless coding agent with read, search and the draw tools only, no person
+answering, drew this repository on the staging deployment: the main board at
+the commit before pull request #88, then that pull request (64 files, 5,126
+added lines) on a copy.
+
+| | Main board | PR board |
+|---|---|---|
+| Time | 3 min 52 s | 2 min 2 s |
+| Model cost | $1.56 | $0.76 |
+| Result | 16 components in 3 groups, 18 edges | 3 nodes and 3 edges green, 3 nodes orange, nothing red, the main board untouched |
+
+Both boards were judged good. What it settled and what it changed:
+
+- Drawing through the agent server is fast enough; the runner does not need
+  tools of its own.
+- *The limit of four edges on a node hid real changes.* The agent drew three
+  new flows and removed them again to stay under it. On a PR board an added,
+  changed or removed flow is always drawn, whatever the count; the limit
+  applies to untouched flows only. The runner's instructions say so.
+- *Without a capture every edge is an unverified claim.* The server refused
+  line citations because the runner had no capture of the checkout. The
+  runner cannot make verified citations either, since they need a session on
+  the board that a workspace board opened by link does not have; edges carry
+  `agent:read` evidence, and verified citations wait for a core change that
+  lets a machine key hold a session.
+- *A branch is the wrong copy.* The spike copied with `create_branch`, and the
+  new edges were stored with the relation `imports`. The plugin copies through
+  the bundle helpers.
+
+Not tested: a second push to the same pull request, an `update` job on the
+main board, a small pull request, a cheaper model, and a repository without a
+layout table for the agent to lean on.
+
+### Decided in conversation
+
+- A runner the deployment operates draws the boards.
+- One main board per repository; one board per pull request.
+- Public, in this repo, for self-hosted and hosted alike, behind one URL seam.
+- Compare mode is a setting.
+- Members view these boards; they do not edit them.
+- Code storage moves to a workspace setting.
+- The database switch under consideration is a separate piece of work.
+
+### The author's calls, open to correction
+
+1. *Only `frozen` is built first.* `live` needs every open PR board redrawn
+   when the main board moves and core code that does not exist; the column is
+   there from the start because a column cannot be added later.
+2. *The main board follows pushes to the default branch*, not pull-request
+   merges, so no branch is ever merged by a machine
+   (`mergeArchitectureProposal` keeps requiring a human owner).
+3. *The plugin copies boards with the bundle helpers.* If they do not fit,
+   `ModuleApi` gains a copy helper, an addition to the public interface.
+4. *Pull requests from forks and draft pull requests get no board.*
+5. *One comment per pull request*, edited in place.
+6. *A failed job* leaves the board as it was and says so in the comment; the
+   next push tries again.
+7. *The workspace code setting is its own change*, not part of this plugin.
+8. *Members cannot branch a main board at first.* A branch needs edit access
+   to its base (`assertArchitectureEditor`), and members are viewers. Letting
+   a viewer branch a board they can read is a later core change; such a
+   branch is a proposal to discuss, never merged, because the main board
+   follows the code.
+9. *Edges cite `agent:read <path>:<line>`, not verified lines.* The runner
+   makes no capture, because a workspace board opened by link gives it no
+   session; verified citations wait for a core change that lets a machine key
+   hold a session.
+
+### Left to the builder
+
+The runner's agent loop and its prompts (the spike's two prompts are the
+starting point); the queue inside the runner; table columns; the dashboard
+row's layout; how the server relaxes the edge limit for the runner, or whether
+the runner alone enforces it; test harness additions.

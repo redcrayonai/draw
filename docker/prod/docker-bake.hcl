@@ -11,7 +11,7 @@ variable "TAG" { default = "dev" }
 variable "DRAW_VERSION" { default = "dev" }
 
 group "default" {
-  targets = ["canvas", "dashboard", "mcp", "module-setup", "importer"]
+  targets = ["canvas", "dashboard", "mcp", "module-setup", "importer", "runner"]
 }
 
 target "_prod" {
@@ -47,6 +47,11 @@ target "module-setup" {
 target "importer" {
   context = "importer"
   tags    = ["${REGISTRY}/redcrayon-importer:${TAG}"]
+}
+
+target "runner" {
+  context = "runner"
+  tags    = ["${REGISTRY}/redcrayon-runner:${TAG}"]
 }
 
 # The builder image (PLUGINS.md): draw's source and tools, for builds with outside plugins.

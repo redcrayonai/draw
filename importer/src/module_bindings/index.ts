@@ -176,6 +176,17 @@ import UpdateEdgeEvidenceReducer from "./update_edge_evidence_reducer";
 import UpdateEdgeStyleReducer from "./update_edge_style_reducer";
 import UpdateNodeReducer from "./update_node_reducer";
 import UpdateThreatReducer from "./update_threat_reducer";
+import GithubBeginConnectReducer from "./github_begin_connect_reducer";
+import GithubCompleteInstallReducer from "./github_complete_install_reducer";
+import GithubAddRepoReducer from "./github_add_repo_reducer";
+import GithubOpenPullReducer from "./github_open_pull_reducer";
+import GithubReserveJobReducer from "./github_reserve_job_reducer";
+import GithubJobDoneReducer from "./github_job_done_reducer";
+import GithubSetCommentReducer from "./github_set_comment_reducer";
+import GithubClosePullReducer from "./github_close_pull_reducer";
+import GithubRemoveRepoReducer from "./github_remove_repo_reducer";
+import GithubUninstallReducer from "./github_uninstall_reducer";
+import GithubSetModeReducer from "./github_set_mode_reducer";
 import PublishBoardVersionReducer from "./publish_board_version_reducer";
 import StageBoardVersionChunkReducer from "./stage_board_version_chunk_reducer";
 import WipeStoredCodeReducer from "./wipe_stored_code_reducer";
@@ -195,6 +206,9 @@ import * as ShareLocalCopyProcedure from "./share_local_copy_procedure";
 // Import all table schema definitions
 import EmbeddedBoardRow from "./embedded_board_table";
 import EmbeddedChartRow from "./embedded_chart_table";
+import GithubServiceInstallsRow from "./github_service_installs_table";
+import GithubServicePullsRow from "./github_service_pulls_table";
+import GithubServiceReposRow from "./github_service_repos_table";
 import MyActivityRow from "./my_activity_table";
 import MyAgentGrantsRow from "./my_agent_grants_table";
 import MyAgentLinksRow from "./my_agent_links_table";
@@ -214,6 +228,8 @@ import MyFolderGrantsRow from "./my_folder_grants_table";
 import MyFolderTagsRow from "./my_folder_tags_table";
 import MyFolderTeamGrantsRow from "./my_folder_team_grants_table";
 import MyFoldersRow from "./my_folders_table";
+import MyGithubInstallsRow from "./my_github_installs_table";
+import MyGithubReposRow from "./my_github_repos_table";
 import MyGuestBoardRow from "./my_guest_board_table";
 import MyIncidentsRow from "./my_incidents_table";
 import MyLibraryRow from "./my_library_table";
@@ -287,6 +303,27 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, EmbeddedChartRow),
+  githubServiceInstalls: __table({
+    name: 'github_service_installs',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, GithubServiceInstallsRow),
+  githubServicePulls: __table({
+    name: 'github_service_pulls',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, GithubServicePullsRow),
+  githubServiceRepos: __table({
+    name: 'github_service_repos',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, GithubServiceReposRow),
   myActivity: __table({
     name: 'my_activity',
     indexes: [
@@ -420,6 +457,20 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyFoldersRow),
+  myGithubInstalls: __table({
+    name: 'my_github_installs',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyGithubInstallsRow),
+  myGithubRepos: __table({
+    name: 'my_github_repos',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyGithubReposRow),
   myGuestBoard: __table({
     name: 'my_guest_board',
     indexes: [
@@ -944,6 +995,17 @@ const reducersSchema = __reducers(
   __reducerSchema("update_edge_style", UpdateEdgeStyleReducer),
   __reducerSchema("update_node", UpdateNodeReducer),
   __reducerSchema("update_threat", UpdateThreatReducer),
+  __reducerSchema("github_begin_connect", GithubBeginConnectReducer),
+  __reducerSchema("github_complete_install", GithubCompleteInstallReducer),
+  __reducerSchema("github_add_repo", GithubAddRepoReducer),
+  __reducerSchema("github_open_pull", GithubOpenPullReducer),
+  __reducerSchema("github_reserve_job", GithubReserveJobReducer),
+  __reducerSchema("github_job_done", GithubJobDoneReducer),
+  __reducerSchema("github_set_comment", GithubSetCommentReducer),
+  __reducerSchema("github_close_pull", GithubClosePullReducer),
+  __reducerSchema("github_remove_repo", GithubRemoveRepoReducer),
+  __reducerSchema("github_uninstall", GithubUninstallReducer),
+  __reducerSchema("github_set_mode", GithubSetModeReducer),
   __reducerSchema("publish_board_version", PublishBoardVersionReducer),
   __reducerSchema("stage_board_version_chunk", StageBoardVersionChunkReducer),
   __reducerSchema("wipe_stored_code", WipeStoredCodeReducer),
