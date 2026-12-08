@@ -18,7 +18,7 @@ test('without storage the Versions switch stays off and says what it needs', asy
   const control = page.getByRole('group', { name: 'Versions' });
   await expect(control.getByRole('button', { name: 'on' })).toBeDisabled();
   await expect(control.getByRole('button', { name: 'off' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText(/Needs storage first/)).toBeVisible();
+  await expect(page.getByText(/Not set up on this server yet/)).toBeVisible();
   await page.screenshot({ path: info.outputPath('0-needs-storage.png') });
 });
 

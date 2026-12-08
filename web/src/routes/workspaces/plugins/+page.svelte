@@ -43,7 +43,7 @@
             <h2>{plugin.name}</h2>
             <p class="workspace-hint">{plugin.description}</p>
             {#if !plugin.available}
-              <p class="workspace-hint need">Needs storage first. Whoever runs this draw server connects a storage bucket once; then {admin ? 'you can turn it on here' : 'an owner or admin can turn it on'}.</p>
+              <p class="workspace-hint need">Not set up on this server yet. Whoever runs this draw server sets it up once; then {admin ? 'you can turn it on here' : 'an owner or admin can turn it on'}.</p>
             {:else if !admin}
               <p class="workspace-hint">Owners and admins turn this on or off.</p>
             {/if}
