@@ -9,10 +9,10 @@
     "test": "node --experimental-strip-types --test src/*.test.mjs"
   },
   "dependencies": {
-    "spacetimedb": "2.10.*"
+    "spacetimedb": "2.19.*"
   },
   "devDependencies": {
-    "typescript": "~7.0.2"
+    "typescript": "~7.1.2"
   },
   "packageManager": "pnpm@10.34.5",
   "license": "Apache-2.0"
